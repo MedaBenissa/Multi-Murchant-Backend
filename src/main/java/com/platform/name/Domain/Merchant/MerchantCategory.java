@@ -1,0 +1,21 @@
+package com.platform.name.Domain.Merchant;
+
+public enum MerchantCategory {
+    ELECTRONICS,
+    FASHION,
+    BEAUTY,
+    HEALTH_AND_WELLNESS,
+    HOME_AND_GARDEN,
+    FOOD_AND_BEVERAGE,
+    SPORTS_AND_FITNESS,
+    BOOKS_AND_MEDIA,
+    DIGITAL_PRODUCTS,
+    SOFTWARE,
+    SERVICES,
+    AUTOMOTIVE,
+    JEWELRY_AND_ACCESSORIES,
+    TOYS_AND_GAMES,
+    PET_SUPPLIES,
+    ARTS_AND_CRAFTS,
+    OTHER
+}

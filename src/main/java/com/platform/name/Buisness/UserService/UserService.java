@@ -1,4 +1,4 @@
-package com.platform.name.Buisness;
+package com.platform.name.Buisness.UserService;
 
 import com.platform.name.Buisness.Exceptions.UserNotFoundException;
 import com.platform.name.Domain.User;

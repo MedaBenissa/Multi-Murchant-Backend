@@ -1,6 +1,6 @@
 package com.platform.name.Controller;
 
-import com.platform.name.Buisness.UserService;
+import com.platform.name.Buisness.UserService.UserService;
 import com.platform.name.Domain.User;
 import com.platform.name.Domain.UserRR.CreateUserRequest;
 import com.platform.name.Domain.UserRR.CreateUserResponse;
