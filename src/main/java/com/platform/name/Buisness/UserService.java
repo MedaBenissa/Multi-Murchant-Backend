@@ -42,6 +42,12 @@ public class UserService {
 
         return CreateUserResponse.builder()
                 .id(user.getId())
+                .firstName(user.getFirstName())
+                .lastName(user.getLastName())
+                .email(user.getEmail())
+                .phoneNumber(user.getPhoneNumber())
+                .status(user.getStatus())
+                .role(user.getRole())
                 .build();
     }
 
@@ -94,15 +100,35 @@ public class UserService {
             UserEntity user
     ) {
         if (request.getFirstName() != null) {
-            user.setFirstName(request.getFirstName().trim());
+            String firstName =
+                    normalize(request.getFirstName());
+
+            if (firstName == null) {
+                throw new IllegalArgumentException(
+                        "First name cannot be empty"
+                );
+            }
+
+            user.setFirstName(firstName);
         }
 
         if (request.getLastName() != null) {
-            user.setLastName(request.getLastName().trim());
+            String lastName =
+                    normalize(request.getLastName());
+
+            if (lastName == null) {
+                throw new IllegalArgumentException(
+                        "Last name cannot be empty"
+                );
+            }
+
+            user.setLastName(lastName);
         }
 
         if (request.getPhoneNumber() != null) {
-            user.setPhoneNumber(request.getPhoneNumber().trim());
+            user.setPhoneNumber(
+                    normalize(request.getPhoneNumber())
+            );
         }
     }
 
