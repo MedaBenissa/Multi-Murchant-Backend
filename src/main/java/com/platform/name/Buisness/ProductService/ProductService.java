@@ -1,0 +1,293 @@
+package com.platform.name.Buisness.ProductService;
+
+
+import com.platform.name.Buisness.Exceptions.Merchant.MerchantAccessDeniedException;
+import com.platform.name.Buisness.Exceptions.Product.ProductNotFoundException;
+import com.platform.name.Buisness.Exceptions.User.UserNotFoundException;
+import com.platform.name.Domain.Merchant.MembershipStatus;
+import com.platform.name.Domain.Merchant.MerchantRole;
+import com.platform.name.Domain.Product.Product;
+import com.platform.name.Domain.Product.ProductRR.CreateProductRequest;
+import com.platform.name.Domain.Product.ProductRR.PaginationResponse;
+import com.platform.name.Domain.Product.ProductRR.UpdateProductRequest;
+import com.platform.name.Domain.Product.ProductStatus;
+import com.platform.name.Persistence.Entity.Merchant.Membership.MembershipEntity;
+import com.platform.name.Persistence.Entity.Merchant.Membership.MembershipRepository;
+import com.platform.name.Persistence.Entity.Product.ProductEntity;
+import com.platform.name.Persistence.Entity.Product.ProductRepository;
+import com.platform.name.Persistence.Entity.UserEntity;
+import com.platform.name.Persistence.Entity.UserRepository;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Optional;
+
+@Service
+@RequiredArgsConstructor
+public class ProductService {
+    private final ProductRepository productRepository;
+    private final MembershipRepository membershipRepository;
+    private final UserRepository userRepository;
+
+    @Transactional
+    public PaginationResponse<Product> getAllProducts(
+            Long merchantId,
+            String authProviderId,
+            int page,
+            int size
+    ) {
+        UserEntity userEntity = userRepository.findByAuthProviderId(authProviderId).orElseThrow(() -> new UserNotFoundException("User Not Found"));
+
+
+        Optional<MembershipEntity> membershipEntity = Optional.of(membershipRepository.findByUserIdAndMerchantIdAndStatus(userEntity.getId(), merchantId, MembershipStatus.Active)
+                .orElseThrow(() -> new MerchantAccessDeniedException("You do not have access to this Merchant")));
+
+        validatePagination(page, size);
+
+        Pageable pageable =
+                PageRequest.of(page, size,
+                        Sort.by(
+                                Sort.Direction.DESC,
+                                "createdAt"
+                        )
+                );
+
+        Page<ProductEntity> productPage = productRepository.findAllByMerchantId(merchantId, pageable);
+
+        List<Product> products = productPage.getContent().stream()
+                .map(ProductConverter::convertToProduct)
+                .toList();
+
+        return PaginationResponse.<Product>builder().content(products)
+                .page(productPage.getNumber())
+                .size(productPage.getSize())
+                .totalElements(productPage.getTotalElements())
+                .totalPages(productPage.getTotalPages())
+                .first(productPage.isFirst())
+                .last(productPage.isLast())
+                .hasNext(productPage.hasNext())
+                .hasPrevious(productPage.hasPrevious())
+                .build();
+    }
+
+
+    @Transactional
+    public Product createProduct(Long merchantId, CreateProductRequest request, String authProviderId) {
+        UserEntity userEntity = userRepository.findByAuthProviderId(authProviderId).orElseThrow(() -> new UserNotFoundException("User Not Found"));
+
+        Optional<MembershipEntity> membershipEntity = Optional.of(membershipRepository.findByUserIdAndMerchantIdAndStatus(userEntity.getId(), merchantId, MembershipStatus.Active).orElseThrow(() ->
+                new MerchantAccessDeniedException(
+                        "You do not have access to this merchant"
+                )
+        ));;
+
+        ensureCanManageProducts(membershipEntity.get());
+
+        String normalizedName = requireString(request.getName(), "Product name is required");
+
+        String normalizedDescription = requireString(request.getDescription(), "Product description is required");
+
+        validatePrice(request.getPrice());
+
+        validateStockQuantity(request.getStockQuantity());
+
+        ProductEntity product = ProductEntity.builder()
+                        .merchantId(merchantId)
+                        .name(normalizedName)
+                        .description(normalizedDescription)
+                        .price(request.getPrice())
+                        .stockQuantity(request.getStockQuantity())
+                        .productStatus(ProductStatus.Draft)
+                        .build();
+
+        ProductEntity savedProduct = productRepository.save(product);
+
+        return ProductConverter.convertToProduct(savedProduct);
+
+    }
+
+    @Transactional(readOnly = true)
+    public Product getProduct(Long merchantId, Long productId, String authProviderId) {
+        UserEntity user = userRepository.findByAuthProviderId(authProviderId).orElseThrow(() -> new UserNotFoundException("User Not Found"));
+
+        boolean hasAccess = membershipRepository.existsByUserIdAndMerchantIdAndStatus(user.getId(), merchantId, MembershipStatus.Active);
+
+        if (!hasAccess) {
+            throw new MerchantAccessDeniedException("You do not have access to this merchant");
+        }
+
+        Optional<ProductEntity> product = Optional.of(productRepository.findByIdAndMerchantId(productId, merchantId).orElseThrow(() ->
+                new ProductNotFoundException(
+                        "Product not found"
+                )
+        ));;
+
+        return ProductConverter.convertToProduct(product.get());
+    }
+
+    @Transactional
+    public Product updateProduct(Long merchantId, Long productId, UpdateProductRequest request, String authProviderId) {
+        UserEntity user = userRepository.findByAuthProviderId(authProviderId).orElseThrow(() -> new UserNotFoundException("User Not Found"));
+
+        Optional<MembershipEntity> membershipEntity = Optional.of(membershipRepository.findByUserIdAndMerchantIdAndStatus(user.getId(), merchantId, MembershipStatus.Active).orElseThrow(() ->
+                new MerchantAccessDeniedException(
+                        "You do not have access to this merchant"
+                )
+        ));
+
+        ensureCanManageProducts(
+                membershipEntity.get()
+        );
+
+        Optional<ProductEntity> product = Optional.of(productRepository.findByIdAndMerchantId(productId, merchantId).orElseThrow(() ->
+                new ProductNotFoundException(
+                        "Product not found"
+                )
+        ));;
+
+        if (request.getName() != null) {
+            product.get().setName(
+                    requireString(
+                            request.getName(),
+                            "Product name cannot be empty"
+                    )
+            );
+        }
+
+        if (request.getDescription() != null) {
+            product.get().setDescription(
+                    requireString(
+                            request.getDescription(),
+                            "Product description cannot be empty"
+                    )
+            );
+        }
+
+        if (request.getPrice() != null) {
+            validatePrice(
+                    request.getPrice()
+            );
+
+            product.get().setPrice(
+                    request.getPrice()
+            );
+        }
+
+        if (request.getStockQuantity() != null) {
+            validateStockQuantity(
+                    request.getStockQuantity()
+            );
+
+            product.get().setStockQuantity(
+                    request.getStockQuantity()
+            );
+        }
+
+        if (request.getProductStatus() != null) {
+            product.get().setProductStatus(
+                    request.getProductStatus()
+            );
+        }
+
+        ProductEntity updatedProduct = productRepository.save(product.get());
+
+        return ProductConverter.convertToProduct(updatedProduct);
+    }
+
+    @Transactional
+    public void deleteProduct(Long merchantId, Long productId, String authProviderId) {
+        UserEntity user = userRepository.findByAuthProviderId(authProviderId).orElseThrow(() -> new UserNotFoundException("User Not Found"));
+
+        Optional<MembershipEntity> membershipEntity = membershipRepository.findByUserIdAndMerchantIdAndStatus(user.getId(), merchantId, MembershipStatus.Active);
+
+        if (membershipEntity.isEmpty()) {
+            throw new MerchantAccessDeniedException("Access Denied");
+        }
+
+        ensureCanManageProducts(
+                membershipEntity.get()
+        );
+
+        Optional<ProductEntity> product = productRepository.findByIdAndMerchantId(productId, merchantId);
+
+        if (product.isEmpty()) {
+            throw new ProductNotFoundException("Product Not found");
+        }
+
+        productRepository.delete(product.get());
+    }
+
+    @Transactional(readOnly = true)
+    public long getProductCount(Long merchantId, String authProviderId) {
+        UserEntity user = userRepository.findByAuthProviderId(authProviderId)
+                        .orElseThrow(() -> new UserNotFoundException("User not found"));
+
+        boolean hasAccess = membershipRepository.existsByUserIdAndMerchantIdAndStatus(
+                                user.getId(),
+                                merchantId,
+                                MembershipStatus.Active);
+
+        if (!hasAccess) {
+            throw new MerchantAccessDeniedException("You do not have access to this merchant");
+        }
+
+        return productRepository.countByMerchantId(merchantId);
+    }
+
+    private void ensureCanManageProducts(MembershipEntity membership) {
+        if (membership.getRole() == MerchantRole.Employee) {
+            throw new MerchantAccessDeniedException("You are not allowed to manage products");
+        }
+    }
+
+    private void validateStockQuantity(int stockQuantity) {
+        if (stockQuantity < 0) {
+            throw new IllegalArgumentException("Stock quantity cannot be negative");
+        }
+    }
+
+    private void validatePrice(BigDecimal price) {
+        if (price == null) {
+            throw new IllegalArgumentException("Product price is required");
+        }
+
+        if (price.compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException("Product price cannot be negative");
+        }
+    }
+
+    private String requireString(String value, String errorMessage) {
+        if (value == null) {
+            throw new IllegalArgumentException(errorMessage);
+        }
+
+        String normalized = value.trim();
+
+        if (normalized.isEmpty()) {
+            throw new IllegalArgumentException(errorMessage);
+        }
+
+        return normalized;
+    }
+
+    private void validatePagination(int page, int size) {
+        if (page < 0) {
+            throw new IllegalArgumentException("Page number cannot be negative");
+        }
+
+        if (size < 1) {
+            throw new IllegalArgumentException("Page size must be at least 1");
+        }
+
+        if (size > 100) {
+            throw new IllegalArgumentException("Page size cannot exceed 100");
+        }
+    }
+}

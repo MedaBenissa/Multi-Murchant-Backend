@@ -1,9 +1,9 @@
 package com.platform.name.Buisness.MerchantService;
 
 
-import com.platform.name.Buisness.Exceptions.MerchantAccessDeniedException;
-import com.platform.name.Buisness.Exceptions.MerchantNotFoundException;
-import com.platform.name.Buisness.Exceptions.UserNotFoundException;
+import com.platform.name.Buisness.Exceptions.Merchant.MerchantAccessDeniedException;
+import com.platform.name.Buisness.Exceptions.Merchant.MerchantNotFoundException;
+import com.platform.name.Buisness.Exceptions.User.UserNotFoundException;
 import com.platform.name.Domain.Merchant.MembershipStatus;
 import com.platform.name.Domain.Merchant.Merchant;
 import com.platform.name.Domain.Merchant.MerchantRR.CreateMerchantRequest;
