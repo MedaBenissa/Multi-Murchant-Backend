@@ -103,6 +103,7 @@ public class ProductService {
                         .name(normalizedName)
                         .description(normalizedDescription)
                         .price(request.getPrice())
+                        .unitCost(request.getUnitCost())
                         .stockQuantity(request.getStockQuantity())
                         .productStatus(ProductStatus.Draft)
                         .build();
@@ -177,6 +178,12 @@ public class ProductService {
 
             product.get().setPrice(
                     request.getPrice()
+            );
+        }
+
+        if (request.getUnitCost() != null) {
+            product.get().setUnitCost(
+                    request.getUnitCost()
             );
         }
 

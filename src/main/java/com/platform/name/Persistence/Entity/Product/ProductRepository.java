@@ -3,7 +3,11 @@ package com.platform.name.Persistence.Entity.Product;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface ProductRepository extends JpaRepository<ProductEntity, Long> {
@@ -12,4 +16,14 @@ public interface ProductRepository extends JpaRepository<ProductEntity, Long> {
     Optional<ProductEntity> findByIdAndMerchantId(Long productId, Long merchantId);
 
     long countByMerchantId(Long merchantId);
+
+    List<ProductEntity> findAllByMerchantIdAndIdIn(Long merchantId, Collection<Long> productIds);
+
+    @Query("""
+    SELECT product
+    FROM ProductEntity product
+    WHERE product.merchantId = :merchantId
+      AND product.id IN :productIds
+""")
+    List<ProductEntity> findAllByMerchantIdAndIdInForUpdate(@Param("merchantId") Long merchantId, @Param("productIds") Collection<Long> productIds);
 }

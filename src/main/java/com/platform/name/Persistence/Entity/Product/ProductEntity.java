@@ -41,6 +41,9 @@ public class ProductEntity {
     @Column(name = "price", nullable = false, precision = 19, scale = 2)
     private BigDecimal price;
 
+    @Column(name = "unit_cost", precision = 19, scale = 2)
+    private BigDecimal unitCost;
+
     @Column(name = "stockQuantity", nullable = false)
     private Integer stockQuantity;
 
