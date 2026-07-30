@@ -1,4 +1,4 @@
-package com.platform.name.Buisness.Exceptions;
+package com.platform.name.Buisness.Exceptions.Merchant;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;

@@ -1,6 +1,6 @@
 package com.platform.name.Buisness.UserService;
 
-import com.platform.name.Buisness.Exceptions.UserNotFoundException;
+import com.platform.name.Buisness.Exceptions.User.UserNotFoundException;
 import com.platform.name.Domain.User;
 import com.platform.name.Domain.UserRR.CreateUserRequest;
 import com.platform.name.Domain.UserRR.CreateUserResponse;

@@ -1,0 +1,26 @@
+package com.platform.name.Domain.Product;
+
+
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+
+@Data
+@AllArgsConstructor
+@Builder
+public class Product {
+    private Long id;
+    private Long merchantId;
+    private String name;
+    private String description;
+    private BigDecimal price;
+    private Integer stockQuantity;
+    private ProductStatus productStatus;
+    private List<String> images;
+    private Instant createdAt;
+    private Instant updatedAt;
+}

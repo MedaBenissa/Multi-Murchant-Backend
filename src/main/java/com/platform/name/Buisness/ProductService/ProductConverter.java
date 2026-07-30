@@ -1,0 +1,28 @@
+package com.platform.name.Buisness.ProductService;
+
+import com.platform.name.Domain.Product.Product;
+import com.platform.name.Domain.Product.ProductStatus;
+import com.platform.name.Persistence.Entity.Product.ProductEntity;
+
+import java.util.ArrayList;
+import java.util.List;
+
+public class ProductConverter {
+
+    private ProductConverter() {}
+
+    public static Product convertToProduct(ProductEntity productEntity){
+        return Product.builder()
+                .id(productEntity.getId())
+                .merchantId(productEntity.getMerchantId())
+                .name(productEntity.getName())
+                .description(productEntity.getDescription())
+                .price(productEntity.getPrice())
+                .stockQuantity(productEntity.getStockQuantity())
+                .productStatus(productEntity.getProductStatus())
+                .images(productEntity.getImages() == null ? List.of() : new ArrayList<>(productEntity.getImages()))
+                .createdAt(productEntity.getCreatedAt())
+                .updatedAt(productEntity.getUpdatedAt())
+                .build();
+    }
+}
