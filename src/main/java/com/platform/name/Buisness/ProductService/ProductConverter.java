@@ -18,6 +18,7 @@ public class ProductConverter {
                 .name(productEntity.getName())
                 .description(productEntity.getDescription())
                 .price(productEntity.getPrice())
+                .unitCost(productEntity.getUnitCost())
                 .stockQuantity(productEntity.getStockQuantity())
                 .productStatus(productEntity.getProductStatus())
                 .images(productEntity.getImages() == null ? List.of() : new ArrayList<>(productEntity.getImages()))

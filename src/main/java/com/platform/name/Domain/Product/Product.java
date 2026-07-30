@@ -18,6 +18,7 @@ public class Product {
     private String name;
     private String description;
     private BigDecimal price;
+    private BigDecimal unitCost;
     private Integer stockQuantity;
     private ProductStatus productStatus;
     private List<String> images;

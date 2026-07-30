@@ -14,6 +14,7 @@ public class CreateProductRequest {
     private String name;
     private String description;
     private BigDecimal price;
+    private BigDecimal unitCost;
     private int stockQuantity;
 }
 
