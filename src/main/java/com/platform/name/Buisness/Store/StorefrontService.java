@@ -10,6 +10,7 @@ import com.platform.name.Domain.Store.*;
 import com.platform.name.Domain.Store.StorefrontRR.SaveStorefrontDraftRequest;
 import com.platform.name.Domain.Store.StorefrontRR.StorefrontEditorResponse;
 import com.platform.name.Domain.Store.StorefrontRR.StorefrontPreviewResponse;
+import com.platform.name.Domain.Store.StorefrontRR.StorefrontProductResponse;
 import com.platform.name.Persistence.Entity.Merchant.Membership.MembershipRepository;
 import com.platform.name.Persistence.Entity.Store.StorefrontEntity;
 import com.platform.name.Persistence.Entity.Store.StorefrontRepository;
@@ -48,6 +49,7 @@ public class StorefrontService {
     );
     private static final int MAX_PAGE_CONTENT_BYTES = 512_000;
     private static final int MAX_THEME_SETTINGS_BYTES = 512_000;
+    private final StorefrontProductReader storefrontProductReader;
 
     @Transactional
     public Storefront startSetup(Long merchantId, String authProviderId) {
@@ -263,6 +265,14 @@ public class StorefrontService {
         return buildEditorResponse(storefront);
     }
 
+    @Transactional(readOnly = true)
+    public List<StorefrontProductResponse> getStorefrontProducts(Long merchantId, String authProviderId) {
+        validateMerchantAccess(merchantId, authProviderId);
+
+        return storefrontProductReader.findActiveProducts(merchantId
+        );
+    }
+
     private void createOrReplaceHomePageDraft(StorefrontEntity storefront) {
         Map<String, Object> homeContent = storefrontPagePresetFactory.createHomePageContent(storefront.getLayoutPreset());
 
@@ -380,7 +390,9 @@ public class StorefrontService {
                         .map(storefrontPageConverter::convertToStorefrontPage)
                         .toList();
 
-        return new StorefrontEditorResponse(storefrontConverter.convertToStorefront(storefront), pages, List.of());
+        List<StorefrontProductResponse> products = storefrontProductReader.findActiveProducts(storefront.getMerchantId());
+
+        return new StorefrontEditorResponse(storefrontConverter.convertToStorefront(storefront), pages, products);
     }
 
     private void validateJsonSize(Map<String, Object> value, int maximumBytes, String errorMessage) {

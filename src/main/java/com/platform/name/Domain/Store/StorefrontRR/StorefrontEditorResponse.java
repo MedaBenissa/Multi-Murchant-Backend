@@ -8,6 +8,6 @@ import java.util.List;
 public record StorefrontEditorResponse(
         Storefront storefront,
         List<StorefrontPage> pages,
-        List<Object> products
+        List<StorefrontProductResponse> products
 ) {
 }

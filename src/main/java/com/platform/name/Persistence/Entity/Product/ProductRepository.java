@@ -1,7 +1,9 @@
 package com.platform.name.Persistence.Entity.Product;
 
+import com.platform.name.Domain.Product.ProductStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -26,4 +28,9 @@ public interface ProductRepository extends JpaRepository<ProductEntity, Long> {
       AND product.id IN :productIds
 """)
     List<ProductEntity> findAllByMerchantIdAndIdInForUpdate(@Param("merchantId") Long merchantId, @Param("productIds") Collection<Long> productIds);
+
+    @EntityGraph(attributePaths = "images")
+    List<ProductEntity> findAllByMerchantIdAndProductStatusOrderByCreatedAtDesc(Long merchantId, ProductStatus productStatus);
+
+    boolean existsByMerchantIdAndSlug(Long merchantId, String slug);
 }

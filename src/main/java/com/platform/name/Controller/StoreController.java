@@ -3,15 +3,14 @@ package com.platform.name.Controller;
 
 import com.platform.name.Buisness.Store.StorefrontService;
 import com.platform.name.Domain.Store.Storefront;
-import com.platform.name.Domain.Store.StorefrontRR.SaveStorefrontDraftRequest;
-import com.platform.name.Domain.Store.StorefrontRR.StorefrontEditorResponse;
-import com.platform.name.Domain.Store.StorefrontRR.StorefrontPreviewResponse;
-import com.platform.name.Domain.Store.StorefrontRR.UpdateStorefrontSetupRequest;
+import com.platform.name.Domain.Store.StorefrontRR.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/merchants/{merchantId}/storefront")
@@ -64,5 +63,11 @@ public class StoreController {
     @PostMapping("/unpublish")
     public ResponseEntity<Storefront> unpublish(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId) {
         return ResponseEntity.ok(storefrontService.unpublish(merchantId, jwt.getSubject()));
+    }
+
+    @GetMapping("/products")
+    public ResponseEntity<List<StorefrontProductResponse>> getStorefrontProducts(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId) {
+        return ResponseEntity.ok(storefrontService.getStorefrontProducts(merchantId, jwt.getSubject())
+        );
     }
 }
