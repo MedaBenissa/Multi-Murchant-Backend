@@ -26,7 +26,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 @Service
@@ -98,14 +101,21 @@ public class ProductService {
 
         validateStockQuantity(request.getStockQuantity());
 
+        List<String> normalizedImages = normalizeImages(request.getImages());
+
+        String generatedSlug = generateUniqueSlug(merchantId, normalizedName);
+
         ProductEntity product = ProductEntity.builder()
                         .merchantId(merchantId)
                         .name(normalizedName)
+                        .slug(generatedSlug)
                         .description(normalizedDescription)
                         .price(request.getPrice())
                         .unitCost(request.getUnitCost())
                         .stockQuantity(request.getStockQuantity())
                         .productStatus(ProductStatus.Draft)
+                        .featured(Boolean.TRUE.equals(request.getFeatured()))
+                        .images(normalizedImages)
                         .build();
 
         ProductEntity savedProduct = productRepository.save(product);
@@ -188,19 +198,21 @@ public class ProductService {
         }
 
         if (request.getStockQuantity() != null) {
-            validateStockQuantity(
-                    request.getStockQuantity()
-            );
+            validateStockQuantity(request.getStockQuantity());
 
-            product.get().setStockQuantity(
-                    request.getStockQuantity()
-            );
+            product.get().setStockQuantity(request.getStockQuantity());
         }
 
         if (request.getProductStatus() != null) {
-            product.get().setProductStatus(
-                    request.getProductStatus()
-            );
+            product.get().setProductStatus(request.getProductStatus());
+        }
+
+        if (request.getFeatured() != null) {
+            product.get().setFeatured(request.getFeatured());
+        }
+
+        if (request.getImages() != null) {
+            product.get().setImages(normalizeImages(request.getImages()));
         }
 
         ProductEntity updatedProduct = productRepository.save(product.get());
@@ -296,5 +308,73 @@ public class ProductService {
         if (size > 100) {
             throw new IllegalArgumentException("Page size cannot exceed 100");
         }
+    }
+
+    private String generateUniqueSlug(Long merchantId, String productName) {
+        String baseSlug = createSlug(productName);
+
+        String candidate = baseSlug;
+        int suffix = 2;
+
+        while (
+                productRepository.existsByMerchantIdAndSlug(merchantId, candidate)
+        ) {
+            String suffixText = "-" + suffix;
+            candidate = truncateSlug(baseSlug, 180 - suffixText.length()) + suffixText;
+            suffix++;
+        }
+
+        return candidate;
+    }
+
+    private String createSlug(String value) {
+        String normalized = Normalizer.normalize(value, Normalizer.Form.NFKD)
+                        .replaceAll("\\p{M}+", "")
+                        .toLowerCase(Locale.ROOT)
+                        .replaceAll("[^\\p{L}\\p{N}]+", "-")
+                        .replaceAll("^-+|-+$", "");
+
+        if (normalized.isBlank()) {
+            normalized = "product";
+        }
+
+        return truncateSlug(normalized, 180);
+    }
+
+    private String truncateSlug(String value, int maximumLength) {
+        if (value.length() <= maximumLength) {
+            return value;
+        }
+
+        return value.substring(0, maximumLength).replaceAll("-+$", "");
+    }
+
+    private List<String> normalizeImages(List<String> images) {
+        if (images == null) {return new ArrayList<>();}
+
+        List<String> normalized = new ArrayList<>();
+
+        for (String image : images) {if (image == null) {continue;}
+
+            String imageUrl = image.trim();
+
+            if (imageUrl.isBlank()) {
+                continue;
+            }
+
+            if (imageUrl.length() > 1000) {
+                throw new IllegalArgumentException("An image URL cannot exceed 1000 characters");
+            }
+
+            if (!normalized.contains(imageUrl)) {
+                normalized.add(imageUrl);
+            }
+        }
+
+        if (normalized.size() > 10) {
+            throw new IllegalArgumentException("A product can have at most 10 images");
+        }
+
+        return normalized;
     }
 }

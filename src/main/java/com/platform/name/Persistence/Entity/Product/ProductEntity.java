@@ -18,7 +18,18 @@ import java.util.List;
 @NoArgsConstructor
 @Builder
 @Entity
-@Table(name = "products")
+@Table(
+        name = "products",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uk_product_merchant_slug",
+                        columnNames = {
+                                "merchant_id",
+                                "slug"
+                        }
+                )
+        }
+)
 public class ProductEntity {
 
     @Id
@@ -34,6 +45,9 @@ public class ProductEntity {
 
     @Column(name = "name", nullable = false)
     private String name;
+
+    @Column(name = "slug", nullable = false, length = 180)
+    private String slug;
 
     @Column(name = "description", nullable = false)
     private String description;
@@ -51,6 +65,10 @@ public class ProductEntity {
     @Column(name = "productStatus", nullable = false)
     private ProductStatus productStatus;
 
+    @Column(name = "featured", nullable = false)
+    @Builder.Default
+    private boolean featured = false;
+
     @ElementCollection
     @CollectionTable(
             name = "product_images",
@@ -65,8 +83,7 @@ public class ProductEntity {
             length = 1000
     )
     @Builder.Default
-    private List<String> images =
-            new ArrayList<>();
+    private List<String> images = new ArrayList<>();
 
     @Column(name = "createdAt", nullable = false, updatable = false)
     private Instant createdAt;

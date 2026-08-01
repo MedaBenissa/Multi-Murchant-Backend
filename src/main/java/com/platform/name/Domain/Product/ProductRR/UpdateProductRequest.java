@@ -7,6 +7,7 @@ import lombok.Builder;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.util.List;
 
 @Data
 @AllArgsConstructor
@@ -18,4 +19,6 @@ public class UpdateProductRequest {
     private BigDecimal unitCost;
     private Integer stockQuantity;
     private ProductStatus productStatus;
+    private List<String> images;
+    private Boolean featured;
 }

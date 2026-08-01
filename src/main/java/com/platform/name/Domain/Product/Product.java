@@ -16,11 +16,13 @@ public class Product {
     private Long id;
     private Long merchantId;
     private String name;
+    private String slug;
     private String description;
     private BigDecimal price;
     private BigDecimal unitCost;
     private Integer stockQuantity;
     private ProductStatus productStatus;
+    private boolean featured;
     private List<String> images;
     private Instant createdAt;
     private Instant updatedAt;
