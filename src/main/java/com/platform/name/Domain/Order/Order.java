@@ -19,12 +19,12 @@ public class Order {
     private String customerName;
     private String customerEmail;
     private String customerPhone;
-    private OrderStatus orderStatus = OrderStatus.Pending;
-    private PaymentStatus paymentStatus = PaymentStatus.Pending;
+    private OrderStatus orderStatus;
+    private PaymentStatus paymentStatus;
     private BigDecimal subtotal;
     private BigDecimal shippingAmount;
     private BigDecimal totalAmount;
-    private List<OrderItem> items = new ArrayList<>();
+    private List<OrderItem> items;
     private Instant createdAt;
     private Instant updatedAt;
     private Instant paidAt;

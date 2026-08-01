@@ -19,8 +19,6 @@ public interface ProductRepository extends JpaRepository<ProductEntity, Long> {
 
     long countByMerchantId(Long merchantId);
 
-    List<ProductEntity> findAllByMerchantIdAndIdIn(Long merchantId, Collection<Long> productIds);
-
     @Query("""
     SELECT product
     FROM ProductEntity product

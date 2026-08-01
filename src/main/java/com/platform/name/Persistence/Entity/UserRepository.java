@@ -6,6 +6,4 @@ import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<UserEntity, Long> {
     Optional<UserEntity> findByAuthProviderId(String authProviderId);
-
-    boolean existsByAuthProviderId(String authProviderId);
 }

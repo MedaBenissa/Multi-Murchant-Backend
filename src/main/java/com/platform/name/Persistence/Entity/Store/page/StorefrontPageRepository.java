@@ -9,8 +9,6 @@ import java.util.Optional;
 public interface StorefrontPageRepository extends JpaRepository<StorefrontPageEntity, Long> {
     Optional<StorefrontPageEntity> findByStorefrontIdAndPageType(Long storefrontId, StorefrontPageType pageType);
 
-    List<StorefrontPageEntity> findAllByStorefrontId(Long storefrontId);
-
     List<StorefrontPageEntity> findAllByStorefrontIdOrderByIdAsc(
             Long storefrontId
     );
