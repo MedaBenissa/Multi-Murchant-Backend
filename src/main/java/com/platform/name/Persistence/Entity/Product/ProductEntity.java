@@ -61,6 +61,30 @@ public class ProductEntity {
     @Column(name = "stockQuantity", nullable = false)
     private Integer stockQuantity;
 
+    @Column(name = "width_cm", nullable = false, precision = 19, scale = 2)
+    @Builder.Default
+    private BigDecimal widthCM = new BigDecimal("10.00");
+
+    @Column(name = "height_cm", nullable = false, precision = 19, scale = 2)
+    @Builder.Default
+    private BigDecimal heightCM = new BigDecimal("10.00");
+
+    @Column(name = "length_cm", nullable = false, precision = 19, scale = 2)
+    @Builder.Default
+    private BigDecimal lengthCM = new BigDecimal("10.00");
+
+    @Column(name = "fragile", nullable = false)
+    @Builder.Default
+    private boolean fragile = false;
+
+    @Column(name = "allow_inspection", nullable = false)
+    @Builder.Default
+    private boolean allowInspection = false;
+
+    @Column(name = "allow_testing", nullable = false)
+    @Builder.Default
+    private boolean allowTesting = false;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "productStatus", nullable = false)
     private ProductStatus productStatus;

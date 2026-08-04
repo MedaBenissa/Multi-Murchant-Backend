@@ -15,7 +15,6 @@ public final class CustomerConverter {
                 .name(entity.getName())
                 .email(entity.getEmail())
                 .phone(entity.getPhone())
-                .notes(entity.getNotes())
                 .orderCount(entity.getOrderCount())
                 .createdAt(entity.getCreatedAt())
                 .updateAt(entity.getUpdatedAt())

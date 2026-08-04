@@ -55,9 +55,6 @@ public class CustomerEntity {
     @Column(length = 40)
     private String phone;
 
-    @Column(length = 2000)
-    private String notes;
-
     @Column(name = "order_count", nullable = false)
     @Builder.Default
     private long orderCount = 0L;

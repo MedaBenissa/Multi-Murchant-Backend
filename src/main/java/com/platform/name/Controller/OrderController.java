@@ -2,7 +2,10 @@ package com.platform.name.Controller;
 
 
 import com.platform.name.Buisness.Order.OrderService;
+import com.platform.name.Integration.ErpNext.DarbAssabil.DarbAssabilShipmentService;
 import com.platform.name.Domain.Order.Order;
+import com.platform.name.Domain.Order.OrderPublicRR.PublicCreateOrderRequest;
+import com.platform.name.Domain.Order.OrderPublicRR.PublicOrderResponse;
 import com.platform.name.Domain.Order.OrderRR.CreateOrderRequest;
 import com.platform.name.Domain.Order.OrderRR.UpdateOrderStatusRequest;
 import com.platform.name.Domain.Order.OrderRR.UpdatePaymentStatusRequest;
@@ -21,6 +24,7 @@ import org.springframework.web.bind.annotation.*;
 @CrossOrigin(origins = "http://localhost:5173")
 public class OrderController {
     private final OrderService orderService;
+    private final DarbAssabilShipmentService darbAssabilShipmentService;
 
     @GetMapping
     public ResponseEntity<PaginationResponse<Order>> getOrders(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId, @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "10") int size) {
@@ -48,16 +52,26 @@ public class OrderController {
         return ResponseEntity.ok(order);
     }
 
-    @PostMapping
-    public ResponseEntity<Order> createOrder(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId, @RequestBody CreateOrderRequest request) {
-        Order createdOrder = orderService.createOrder(merchantId, jwt.getSubject(), request);
-
-        return ResponseEntity.status(HttpStatus.CREATED).body(createdOrder);
-    }
-
     @PostMapping("/{orderId}/cancel")
-    public ResponseEntity<Order> cancelOrder(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId, @PathVariable Long orderId) {
-        return ResponseEntity.ok(orderService.cancelOrder(merchantId, orderId, jwt.getSubject()));
+    public ResponseEntity<Order> cancelOrder(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long merchantId,
+            @PathVariable Long orderId
+    ) {
+        darbAssabilShipmentService
+                .cancelRemoteForOrderIfPresent(
+                        merchantId,
+                        orderId,
+                        jwt.getSubject()
+                );
+
+        return ResponseEntity.ok(
+                orderService.cancelOrder(
+                        merchantId,
+                        orderId,
+                        jwt.getSubject()
+                )
+        );
     }
 
     @PatchMapping("/{orderId}/status")

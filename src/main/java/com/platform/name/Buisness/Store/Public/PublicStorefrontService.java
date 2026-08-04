@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-@Service
+@Service("publicStorefrontService")
 @RequiredArgsConstructor
 public class PublicStorefrontService {
 

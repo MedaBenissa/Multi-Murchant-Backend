@@ -35,6 +35,8 @@ import java.util.Optional;
 @Service
 @RequiredArgsConstructor
 public class ProductService {
+    private static final BigDecimal DEFAULT_DIMENSION_CM = new BigDecimal("10.00");
+
     private final ProductRepository productRepository;
     private final MembershipRepository membershipRepository;
     private final UserRepository userRepository;
@@ -101,22 +103,32 @@ public class ProductService {
 
         validateStockQuantity(request.getStockQuantity());
 
+        BigDecimal widthCM = normalizeDimension(request.getWidthCM(), "Product width");
+        BigDecimal heightCM = normalizeDimension(request.getHeightCM(), "Product height");
+        BigDecimal lengthCM = normalizeDimension(request.getLengthCM(), "Product length");
+
         List<String> normalizedImages = normalizeImages(request.getImages());
 
         String generatedSlug = generateUniqueSlug(merchantId, normalizedName);
 
         ProductEntity product = ProductEntity.builder()
-                        .merchantId(merchantId)
-                        .name(normalizedName)
-                        .slug(generatedSlug)
-                        .description(normalizedDescription)
-                        .price(request.getPrice())
-                        .unitCost(request.getUnitCost())
-                        .stockQuantity(request.getStockQuantity())
-                        .productStatus(ProductStatus.Draft)
-                        .featured(Boolean.TRUE.equals(request.getFeatured()))
-                        .images(normalizedImages)
-                        .build();
+                .merchantId(merchantId)
+                .name(normalizedName)
+                .slug(generatedSlug)
+                .description(normalizedDescription)
+                .price(request.getPrice())
+                .unitCost(request.getUnitCost())
+                .stockQuantity(request.getStockQuantity())
+                .widthCM(widthCM)
+                .heightCM(heightCM)
+                .lengthCM(lengthCM)
+                .fragile(Boolean.TRUE.equals(request.getFragile()))
+                .allowInspection(Boolean.TRUE.equals(request.getAllowInspection()))
+                .allowTesting(Boolean.TRUE.equals(request.getAllowTesting()))
+                .productStatus(ProductStatus.Draft)
+                .featured(Boolean.TRUE.equals(request.getFeatured()))
+                .images(normalizedImages)
+                .build();
 
         ProductEntity savedProduct = productRepository.save(product);
 
@@ -203,6 +215,30 @@ public class ProductService {
             product.get().setStockQuantity(request.getStockQuantity());
         }
 
+        if (request.getWidthCM() != null) {
+            product.get().setWidthCM(normalizeDimension(request.getWidthCM(), "Product width"));
+        }
+
+        if (request.getHeightCM() != null) {
+            product.get().setHeightCM(normalizeDimension(request.getHeightCM(), "Product height"));
+        }
+
+        if (request.getLengthCM() != null) {
+            product.get().setLengthCM(normalizeDimension(request.getLengthCM(), "Product length"));
+        }
+
+        if (request.getFragile() != null) {
+            product.get().setFragile(request.getFragile());
+        }
+
+        if (request.getAllowInspection() != null) {
+            product.get().setAllowInspection(request.getAllowInspection());
+        }
+
+        if (request.getAllowTesting() != null) {
+            product.get().setAllowTesting(request.getAllowTesting());
+        }
+
         if (request.getProductStatus() != null) {
             product.get().setProductStatus(request.getProductStatus());
         }
@@ -246,12 +282,12 @@ public class ProductService {
     @Transactional(readOnly = true)
     public long getProductCount(Long merchantId, String authProviderId) {
         UserEntity user = userRepository.findByAuthProviderId(authProviderId)
-                        .orElseThrow(() -> new UserNotFoundException("User not found"));
+                .orElseThrow(() -> new UserNotFoundException("User not found"));
 
         boolean hasAccess = membershipRepository.existsByUserIdAndMerchantIdAndStatus(
-                                user.getId(),
-                                merchantId,
-                                MembershipStatus.Active);
+                user.getId(),
+                merchantId,
+                MembershipStatus.Active);
 
         if (!hasAccess) {
             throw new MerchantAccessDeniedException("You do not have access to this merchant");
@@ -296,6 +332,16 @@ public class ProductService {
         return normalized;
     }
 
+    private BigDecimal normalizeDimension(BigDecimal value, String label) {
+        BigDecimal normalized = value == null ? DEFAULT_DIMENSION_CM : value.stripTrailingZeros();
+
+        if (normalized.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException(label + " must be greater than zero");
+        }
+
+        return normalized;
+    }
+
     private void validatePagination(int page, int size) {
         if (page < 0) {
             throw new IllegalArgumentException("Page number cannot be negative");
@@ -329,10 +375,10 @@ public class ProductService {
 
     private String createSlug(String value) {
         String normalized = Normalizer.normalize(value, Normalizer.Form.NFKD)
-                        .replaceAll("\\p{M}+", "")
-                        .toLowerCase(Locale.ROOT)
-                        .replaceAll("[^\\p{L}\\p{N}]+", "-")
-                        .replaceAll("^-+|-+$", "");
+                .replaceAll("\\p{M}+", "")
+                .toLowerCase(Locale.ROOT)
+                .replaceAll("[^\\p{L}\\p{N}]+", "-")
+                .replaceAll("^-+|-+$", "");
 
         if (normalized.isBlank()) {
             normalized = "product";

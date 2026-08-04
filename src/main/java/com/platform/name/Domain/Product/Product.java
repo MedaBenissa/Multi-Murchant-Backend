@@ -21,6 +21,12 @@ public class Product {
     private BigDecimal price;
     private BigDecimal unitCost;
     private Integer stockQuantity;
+    private BigDecimal widthCM;
+    private BigDecimal heightCM;
+    private BigDecimal lengthCM;
+    private boolean fragile;
+    private boolean allowInspection;
+    private boolean allowTesting;
     private ProductStatus productStatus;
     private boolean featured;
     private List<String> images;

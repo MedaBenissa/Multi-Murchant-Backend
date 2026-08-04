@@ -1,14 +1,17 @@
 package com.platform.name.Controller;
 
 
+import com.platform.name.Buisness.Store.StorefrontAssetService;
 import com.platform.name.Buisness.Store.StorefrontService;
 import com.platform.name.Domain.Store.Storefront;
 import com.platform.name.Domain.Store.StorefrontRR.*;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -18,6 +21,7 @@ import java.util.List;
 @CrossOrigin(origins = "http://localhost:5173")
 public class StoreController {
     private final StorefrontService storefrontService;
+    private final StorefrontAssetService storefrontAssetService;
 
     @PostMapping("/setup/start")
     public ResponseEntity<Storefront> startSetup(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId) {
@@ -35,8 +39,28 @@ public class StoreController {
     }
 
     @PostMapping("/setup/complete")
-    public ResponseEntity<Storefront> completeSetup(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId) {
-        return ResponseEntity.ok(storefrontService.completeSetup(merchantId, jwt.getSubject()));
+    public ResponseEntity<Storefront> completeSetup(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long merchantId,
+            @RequestBody(required = false) SaveStorefrontDraftRequest request
+    ) {
+        return ResponseEntity.ok(
+                storefrontService.completeSetup(
+                        merchantId,
+                        jwt.getSubject(),
+                        request
+                )
+        );
+    }
+
+    @PostMapping("/setup/restart")
+    public ResponseEntity<Storefront> restartSetup(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId) {
+        return ResponseEntity.ok(
+                storefrontService.restartSetup(
+                        merchantId,
+                        jwt.getSubject()
+                )
+        );
     }
 
     @GetMapping("/preview")
@@ -65,9 +89,42 @@ public class StoreController {
         return ResponseEntity.ok(storefrontService.unpublish(merchantId, jwt.getSubject()));
     }
 
+    @PostMapping(
+            value = "/assets/images",
+            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
+    )
+    public ResponseEntity<UploadStorefrontImageResponse> uploadImage(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long merchantId,
+            @RequestPart("file") MultipartFile file
+    ) {
+        StorefrontAssetService.UploadedStorefrontImage result =
+                storefrontAssetService.uploadImage(
+                        merchantId,
+                        jwt.getSubject(),
+                        file
+                );
+
+        return ResponseEntity.ok(
+                new UploadStorefrontImageResponse(
+                        result.url(),
+                        result.width(),
+                        result.height()
+                )
+        );
+    }
+
     @GetMapping("/products")
     public ResponseEntity<List<StorefrontProductResponse>> getStorefrontProducts(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId) {
         return ResponseEntity.ok(storefrontService.getStorefrontProducts(merchantId, jwt.getSubject())
         );
     }
+
+    public record UploadStorefrontImageResponse(
+            String url,
+            Integer width,
+            Integer height
+    ) {
+    }
+
 }

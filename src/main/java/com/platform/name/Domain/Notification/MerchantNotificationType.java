@@ -1,0 +1,15 @@
+package com.platform.name.Domain.Notification;
+
+public enum MerchantNotificationType {
+    ORDER_RECEIVED,
+    ORDER_CONFIRMED,
+    ORDER_COMPLETED,
+    ORDER_CANCELLED,
+    PAYMENT_PAID,
+    PAYMENT_FAILED,
+    PAYMENT_REFUNDED,
+    DARB_SHIPMENT_CREATED,
+    DARB_SHIPMENT_FAILED,
+    DARB_SHIPMENT_CANCELLED,
+    DARB_SHIPMENT_STATUS_UPDATED
+}

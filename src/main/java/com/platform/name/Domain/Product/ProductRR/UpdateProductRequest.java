@@ -18,7 +18,14 @@ public class UpdateProductRequest {
     private BigDecimal price;
     private BigDecimal unitCost;
     private Integer stockQuantity;
+    private BigDecimal widthCM;
+    private BigDecimal heightCM;
+    private BigDecimal lengthCM;
+    private Boolean fragile;
+    private Boolean allowInspection;
+    private Boolean allowTesting;
     private ProductStatus productStatus;
     private List<String> images;
     private Boolean featured;
 }
+

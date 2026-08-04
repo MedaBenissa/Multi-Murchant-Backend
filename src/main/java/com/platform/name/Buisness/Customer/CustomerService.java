@@ -53,7 +53,6 @@ public class CustomerService {
         String name = normalizeRequiredName(request.name());
         String email = normalizeEmail(request.email());
         String phone = normalizeOptional(request.phone(), 40, "Customer phone");
-        String notes = normalizeOptional(request.notes(), 2000, "Customer notes");
 
         Optional<CustomerEntity> existing = customerRepository.findByMerchantIdAndEmailIgnoreCase(merchantId, email);
 
@@ -69,7 +68,6 @@ public class CustomerService {
             customer.setName(name);
             customer.setEmail(email);
             customer.setPhone(phone);
-            customer.setNotes(notes);
 
             return CustomerConverter.convertToCustomer(customerRepository.save(customer));
         }
@@ -79,7 +77,6 @@ public class CustomerService {
                         .name(name)
                         .email(email)
                         .phone(phone)
-                        .notes(notes)
                         .orderCount(0L)
                         .build();
 
@@ -141,10 +138,6 @@ public class CustomerService {
 
         if (request.phone() != null) {
             customer.setPhone(normalizeOptional(request.phone(), 40, "Customer phone"));
-        }
-
-        if (request.notes() != null) {
-            customer.setNotes(normalizeOptional(request.notes(), 2000, "Customer notes"));
         }
 
         return CustomerConverter.convertToCustomer(customerRepository.save(customer));

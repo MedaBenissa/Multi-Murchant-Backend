@@ -8,7 +8,6 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 
-
 @Data
 @AllArgsConstructor
 @NoArgsConstructor
@@ -43,4 +42,22 @@ public class OrderItemEntity {
 
     @Column(name = "line_total", nullable = false, precision = 19, scale = 2)
     private BigDecimal lineTotal;
+
+    @Column(name = "width_cm", nullable = false, precision = 19, scale = 2)
+    private BigDecimal widthCM;
+
+    @Column(name = "height_cm", nullable = false, precision = 19, scale = 2)
+    private BigDecimal heightCM;
+
+    @Column(name = "length_cm", nullable = false, precision = 19, scale = 2)
+    private BigDecimal lengthCM;
+
+    @Column(name = "fragile", nullable = false)
+    private boolean fragile;
+
+    @Column(name = "allow_inspection", nullable = false)
+    private boolean allowInspection;
+
+    @Column(name = "allow_testing", nullable = false)
+    private boolean allowTesting;
 }

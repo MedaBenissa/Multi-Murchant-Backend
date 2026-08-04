@@ -3,36 +3,50 @@ package com.platform.name.Buisness.Order;
 import com.platform.name.Buisness.Exceptions.Merchant.MerchantAccessDeniedException;
 import com.platform.name.Buisness.Exceptions.Order.OrderNotFoundException;
 import com.platform.name.Buisness.Exceptions.User.UserNotFoundException;
+import com.platform.name.Buisness.Notification.MerchantNotificationService;
+import com.platform.name.Domain.Integration.ErpNext.DarbAssabil.DarbAssabilShipmentCreationStatus;
+import com.platform.name.Domain.Integration.ErpNext.DarbAssabil.RR.DarbAssabilShippingQuoteResponse;
 import com.platform.name.Domain.Merchant.MembershipStatus;
 import com.platform.name.Domain.Order.Order;
-import com.platform.name.Domain.Order.OrderRR.CreateOrderItemRequest;
-import com.platform.name.Domain.Order.OrderRR.CreateOrderRequest;
+import com.platform.name.Domain.Order.OrderPublicRR.PublicCreateOrderRequest;
+import com.platform.name.Domain.Order.OrderPublicRR.PublicOrderResponse;
 import com.platform.name.Domain.Order.OrderStatus;
 import com.platform.name.Domain.Order.PaymentStatus;
 import com.platform.name.Domain.Product.ProductStatus;
+import com.platform.name.Domain.Store.StorefrontStatus;
 import com.platform.name.Persistence.Entity.Merchant.Membership.MembershipRepository;
+import com.platform.name.Persistence.Entity.Merchant.MerchantEntity;
+import com.platform.name.Persistence.Entity.Merchant.MerchantRepository;
+import com.platform.name.Persistence.Entity.Integration.ErpNext.DarbAssabil.DarbAssabilShipmentRepository;
 import com.platform.name.Persistence.Entity.Order.OrderEntity;
 import com.platform.name.Persistence.Entity.Order.OrderItemEntity;
 import com.platform.name.Persistence.Entity.Order.OrderRepository;
 import com.platform.name.Persistence.Entity.Product.ProductEntity;
 import com.platform.name.Persistence.Entity.Product.ProductRepository;
+import com.platform.name.Persistence.Entity.Store.StorefrontRepository;
 import com.platform.name.Persistence.Entity.UserEntity;
 import com.platform.name.Persistence.Entity.UserRepository;
+import com.platform.name.Integration.ErpNext.ErpNextOrderSyncQueue;
+import com.platform.name.Integration.ErpNext.DarbAssabil.DarbAssabilCheckoutService;
+import com.platform.name.Integration.ErpNext.DarbAssabil.DarbAssabilCheckoutService.ValidatedDestination;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.BeanWrapper;
+import org.springframework.beans.PropertyAccessorFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.platform.name.Buisness.Customer.CustomerService;
+import com.platform.name.Persistence.Entity.Customer.CustomerEntity;
+import org.springframework.web.server.ResponseStatusException;
+
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
-import java.util.Collection;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -45,42 +59,103 @@ public class OrderService {
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
     private final MembershipRepository membershipRepository;
+    private final CustomerService customerService;
+    private final MerchantRepository merchantRepository;
+    private final StorefrontRepository storefrontRepository;
+    private final ErpNextOrderSyncQueue erpNextOrderSyncQueue;
+    private final DarbAssabilCheckoutService darbAssabilCheckoutService;
+    private final DarbAssabilShipmentRepository darbAssabilShipmentRepository;
+    private final MerchantNotificationService notificationService;
 
     @Transactional
-    public Order createOrder(Long merchantId, String authProviderId, CreateOrderRequest request) {
-        validateMerchantAccess(merchantId, authProviderId);
+    public PublicOrderResponse createOrder(String merchantSlug, PublicCreateOrderRequest request) {
+        MerchantEntity merchant = resolvePublishedMerchant(merchantSlug);
 
-        if (request.getItems() == null || request.getItems().isEmpty()) {
-            throw new IllegalArgumentException("The order must contain at least one product");
-        }
+        validateRequest(request);
 
-        Map<Long, Integer> requestedQuantities = combineDuplicateProducts(request.getItems());
+        ValidatedDestination destination = darbAssabilCheckoutService.validateDestination(
+                merchant.getId(),
+                request
+        );
+
+        Map<Long, Integer> requestedQuantities = combineDuplicateProducts(request.items());
 
         Collection<Long> productIds = requestedQuantities.keySet();
 
-        List<ProductEntity> products = productRepository.findAllByMerchantIdAndIdInForUpdate(merchantId, productIds);
+        BigDecimal providerShippingAmount = ZERO_MONEY;
+        BigDecimal customerShippingAmount = ZERO_MONEY;
+        String shippingServiceId = null;
+        String shippingPaymentBy = null;
+        String shippingCurrency = null;
+        Instant shippingQuotedAt = null;
+        if (destination != null) {
+            List<ProductEntity> quoteProducts = productRepository.findAllByMerchantIdAndIdIn(
+                    merchant.getId(),
+                    productIds
+            );
+            validateAllProductsExist(productIds, quoteProducts);
+            for (Map.Entry<Long, Integer> entry : requestedQuantities.entrySet()) {
+                ProductEntity product = quoteProducts.stream()
+                        .filter(candidate -> candidate.getId().equals(entry.getKey()))
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("Product not found"));
+                validateProductForOrder(product, entry.getValue());
+            }
+
+            DarbAssabilShippingQuoteResponse shippingQuote = darbAssabilCheckoutService.quoteForOrder(
+                    merchant,
+                    destination,
+                    requestedQuantities,
+                    quoteProducts
+            );
+            shippingServiceId = shippingQuote.serviceId();
+            providerShippingAmount = shippingQuote.shippingAmount()
+                    .setScale(2, RoundingMode.HALF_UP);
+            customerShippingAmount = shippingQuote.customerShippingAmount()
+                    .setScale(2, RoundingMode.HALF_UP);
+            shippingPaymentBy = shippingQuote.paymentBy();
+            shippingCurrency = shippingQuote.currency();
+            shippingQuotedAt = shippingQuote.quotedAt();
+        }
+
+        List<ProductEntity> products = productRepository.findAllByMerchantIdAndIdInForUpdate(merchant.getId(), productIds);
 
         validateAllProductsExist(productIds, products);
 
-        Map<Long, ProductEntity> productsById =
-                products.stream().collect(
-                        Collectors.toMap(
-                                ProductEntity::getId,
-                                Function.identity()
-                        )
-                        );
+        Map<Long, ProductEntity> productsById = products.stream().collect(Collectors.toMap(ProductEntity::getId, Function.identity()));
+
+        CustomerEntity customer = customerService.findOrCreateForOrder(
+                merchant.getId(),
+                request.customerName(),
+                request.customerEmail(),
+                request.customerPhone());
 
         OrderEntity order = OrderEntity.builder()
-                        .merchantId(merchantId)
-                        .customerName(request.getCustomerName())
-                        .customerEmail(request.getCustomerEmail())
-                        .customerPhone(request.getCustomerPhone())
-                        .orderStatus(OrderStatus.Pending)
-                        .paymentStatus(PaymentStatus.Pending)
-                        .subtotal(ZERO_MONEY)
-                        .shippingAmount(ZERO_MONEY)
-                        .totalAmount(ZERO_MONEY)
-                        .build();
+                .merchantId(merchant.getId())
+                .customerId(customer.getId())
+                .customerName(customer.getName())
+                .customerEmail(customer.getEmail())
+                .customerPhone(customer.getPhone())
+                .shippingProvider(destination == null ? null : destination.provider())
+                .shippingServiceId(shippingServiceId)
+                .shippingPaymentBy(shippingPaymentBy)
+                .shippingCurrency(shippingCurrency)
+                .shippingQuotedAt(shippingQuotedAt)
+                .destinationBranchId(destination == null ? null : destination.branchId())
+                .destinationCountryCode(destination == null ? null : destination.countryCode())
+                .destinationCity(destination == null ? null : destination.city())
+                .destinationArea(destination == null ? null : destination.area())
+                .destinationAddress(destination == null ? null : destination.address())
+                .destinationLatitude(destination == null ? null : destination.latitude())
+                .destinationLongitude(destination == null ? null : destination.longitude())
+                .notes(normalizeNotes(request.notes()))
+                .orderStatus(OrderStatus.Pending)
+                .paymentStatus(PaymentStatus.Pending)
+                .subtotal(ZERO_MONEY)
+                .providerShippingAmount(providerShippingAmount)
+                .shippingAmount(customerShippingAmount)
+                .totalAmount(ZERO_MONEY)
+                .build();
 
         BigDecimal subtotal = ZERO_MONEY;
 
@@ -93,35 +168,46 @@ public class OrderService {
 
             product.setStockQuantity(product.getStockQuantity() - quantity);
 
-            BigDecimal lineTotal = product.getPrice().multiply(BigDecimal.valueOf(quantity))
-                            .setScale(
-                                    2,
-                                    RoundingMode.HALF_UP
-                            );
+            BigDecimal lineTotal = product.getPrice().multiply(BigDecimal.valueOf(quantity)).setScale(2, RoundingMode.HALF_UP);
 
             OrderItemEntity orderItem = OrderItemEntity.builder()
-                            .productId(product.getId())
-                            .productName(product.getName())
-                            .quantity(quantity)
-                            .unitPrice(product.getPrice())
-                            .unitCost(product.getUnitCost())
-                            .lineTotal(lineTotal)
-                            .build();
+                    .productId(product.getId())
+                    .productName(product.getName())
+                    .quantity(quantity)
+                    .unitPrice(product.getPrice())
+                    .unitCost(product.getUnitCost())
+                    .lineTotal(lineTotal)
+                    .widthCM(product.getWidthCM())
+                    .heightCM(product.getHeightCM())
+                    .lengthCM(product.getLengthCM())
+                    .fragile(product.isFragile())
+                    .allowInspection(product.isAllowInspection())
+                    .allowTesting(product.isAllowTesting())
+                    .build();
 
             order.addItem(orderItem);
-
             subtotal = subtotal.add(lineTotal);
         }
 
         subtotal = subtotal.setScale(2, RoundingMode.HALF_UP);
 
         order.setSubtotal(subtotal);
-        order.setShippingAmount(ZERO_MONEY);
-        order.setTotalAmount(subtotal);
+        order.setProviderShippingAmount(providerShippingAmount);
+        order.setShippingAmount(customerShippingAmount);
+        order.setTotalAmount(
+                subtotal.add(customerShippingAmount).setScale(2, RoundingMode.HALF_UP)
+        );
 
         OrderEntity savedOrder = orderRepository.save(order);
 
-        return OrderConverter.converToOrder(savedOrder);
+        notificationService.orderReceived(savedOrder);
+        erpNextOrderSyncQueue.enqueueCreate(savedOrder);
+
+        PublicOrderResponse response = toPublicResponse(savedOrder, merchantCurrency(merchant));
+
+        customerService.recordOrder(merchant.getId(), customer.getId());
+
+        return response;
     }
 
     @Transactional(readOnly = true)
@@ -145,10 +231,19 @@ public class OrderService {
     public Order getOrder(Long merchantId, Long orderId, String authProviderId) {
         validateMerchantAccess(merchantId, authProviderId);
 
-        OrderEntity orderEntity = orderRepository.findDetailsByIdAndMerchantId(orderId, merchantId)
+        OrderEntity orderEntity =
+                orderRepository
+                        .findDetailsByIdAndMerchantId(
+                                orderId,
+                                merchantId
+                        )
                         .orElseThrow(() ->
-                                new OrderNotFoundException("Order not found")
+                                new OrderNotFoundException(
+                                        "Order not found"
+                                )
                         );
+
+        attachDarbShipment(orderEntity);
 
         return OrderConverter.converToOrder(orderEntity);
     }
@@ -158,6 +253,7 @@ public class OrderService {
         validateMerchantAccess(merchantId, authProviderId);
 
         OrderEntity order = getOrderForUpdate(merchantId, orderId);
+        ensureDarbShipmentCanBeCancelledLocally(order);
 
         if (order.getOrderStatus() == OrderStatus.Cancelled) {
             if (order.getPaymentStatus() != PaymentStatus.Refunded && order.getPaymentStatus() != PaymentStatus.Cancelled) {
@@ -167,6 +263,8 @@ public class OrderService {
 
                 order.setPaymentStatus(PaymentStatus.Cancelled);
             }
+
+            erpNextOrderSyncQueue.enqueueCancel(order);
 
             return OrderConverter.converToOrder(order);
         }
@@ -205,6 +303,11 @@ public class OrderService {
         validateOrderStatusTransition(order.getOrderStatus(), newStatus);
 
         order.setOrderStatus(newStatus);
+        notificationService.orderStatusChanged(order, newStatus);
+
+        if (newStatus == OrderStatus.Completed) {
+            erpNextOrderSyncQueue.enqueueFulfill(order);
+        }
 
         return OrderConverter.converToOrder(order);
     }
@@ -241,14 +344,24 @@ public class OrderService {
         );
 
         if (newStatus == PaymentStatus.Refunded) {
+            ensureDarbShipmentCanBeCancelledLocally(order);
             cancelOrderAndRestoreStock(order, merchantId);
 
             order.setPaymentStatus(PaymentStatus.Refunded);
+            notificationService.paymentStatusChanged(
+                    order,
+                    PaymentStatus.Refunded
+            );
 
             return OrderConverter.converToOrder(order);
         }
 
         order.setPaymentStatus(newStatus);
+        notificationService.paymentStatusChanged(order, newStatus);
+
+        if (newStatus == PaymentStatus.Paid) {
+            erpNextOrderSyncQueue.enqueueInvoice(order);
+        }
 
         return OrderConverter.converToOrder(
                 order
@@ -259,16 +372,62 @@ public class OrderService {
             Long merchantId,
             Long orderId
     ) {
-        return orderRepository
-                .findDetailsByIdAndMerchantIdForUpdate(
-                        orderId,
-                        merchantId
-                )
-                .orElseThrow(() ->
-                        new OrderNotFoundException(
-                                "Order not found"
+        OrderEntity order =
+                orderRepository
+                        .findDetailsByIdAndMerchantIdForUpdate(
+                                orderId,
+                                merchantId
                         )
+                        .orElseThrow(() ->
+                                new OrderNotFoundException(
+                                        "Order not found"
+                                )
+                        );
+
+        order.getItems().size();
+        attachDarbShipment(order);
+
+        return order;
+    }
+
+    private void attachDarbShipment(
+            OrderEntity order
+    ) {
+        order.setDarbAssabilShipment(
+                darbAssabilShipmentRepository
+                        .findByOrder_Id(order.getId())
+                        .orElse(null)
+        );
+    }
+
+    private void ensureDarbShipmentCanBeCancelledLocally(
+            OrderEntity order
+    ) {
+        if (
+                order.getDarbAssabilShipment() == null ||
+                order.getDarbAssabilShipment().getStatus() !=
+                        DarbAssabilShipmentCreationStatus.Created
+        ) {
+            return;
+        }
+
+        String remoteStatus =
+                order.getDarbAssabilShipment()
+                        .getRemoteStatus();
+
+        boolean remotelyCancelled =
+                remoteStatus != null &&
+                (
+                        remoteStatus.equalsIgnoreCase("cancelled") ||
+                        remoteStatus.equalsIgnoreCase("cancel-confirmed") ||
+                        remoteStatus.equalsIgnoreCase("deleted")
                 );
+
+        if (!remotelyCancelled) {
+            throw new IllegalStateException(
+                    "The Darb Assabil shipment must be cancelled remotely before the local order can be cancelled"
+            );
+        }
     }
 
     /**
@@ -335,6 +494,11 @@ public class OrderService {
         order.setOrderStatus(
                 OrderStatus.Cancelled
         );
+        notificationService.orderStatusChanged(
+                order,
+                OrderStatus.Cancelled
+        );
+        erpNextOrderSyncQueue.enqueueCancel(order);
     }
 
     private void validateOrderStatusTransition(
@@ -441,38 +605,6 @@ public class OrderService {
         }
     }
 
-    private Map<Long, Integer> combineDuplicateProducts(
-            List<CreateOrderItemRequest> items
-    ) {
-        Map<Long, Integer> quantities =
-                new LinkedHashMap<>();
-
-        for (
-                CreateOrderItemRequest item
-                : items
-        ) {
-            if (item.getProductId() == null) {
-                throw new IllegalArgumentException(
-                        "Product ID is required"
-                );
-            }
-
-            if (item.getQuantity() <= 0) {
-                throw new IllegalArgumentException(
-                        "Product quantity must be greater than zero"
-                );
-            }
-
-            quantities.merge(
-                    item.getProductId(),
-                    item.getQuantity(),
-                    Math::addExact
-            );
-        }
-
-        return quantities;
-    }
-
     private void validateAllProductsExist(
             Collection<Long> requestedIds,
             List<ProductEntity> products
@@ -527,6 +659,149 @@ public class OrderService {
                     "Insufficient stock for product: "
                             + product.getName()
             );
+        }
+    }
+
+    private MerchantEntity resolvePublishedMerchant(String merchantSlug) {
+        String normalizedSlug = merchantSlug == null ? "" : merchantSlug.trim().toLowerCase(Locale.ROOT);
+
+        if (normalizedSlug.isEmpty() || normalizedSlug.length() > 180 || !normalizedSlug.matches("[a-z0-9]+(?:-[a-z0-9]+)*")) {
+            throw storeUnavailable();
+        }
+
+        MerchantEntity merchant = merchantRepository.findBySlugIgnoreCase(normalizedSlug).orElseThrow(this::storeUnavailable);
+
+        boolean published = storefrontRepository.findByMerchantId(merchant.getId())
+                .filter(storefront -> storefront.getStatus() == StorefrontStatus.Published).isPresent();
+
+        if (!published) {
+            throw storeUnavailable();
+        }
+
+        return merchant;
+    }
+
+    private PublicOrderResponse toPublicResponse(OrderEntity order, String currency) {
+        List<PublicOrderResponse.Item> items = order.getItems().stream()
+                .map(item ->
+                        new PublicOrderResponse.Item(
+                                item.getProductId(),
+                                item.getProductName(),
+                                item.getQuantity(),
+                                item.getUnitPrice(),
+                                item.getLineTotal()
+                        )
+                )
+                .toList();
+
+        return new PublicOrderResponse(
+                order.getId(),
+                order.getCustomerId(),
+                order.getCustomerName(),
+                order.getCustomerEmail(),
+                order.getCustomerPhone(),
+                order.getShippingProvider(),
+                order.getDestinationBranchId(),
+                order.getDestinationCountryCode(),
+                order.getDestinationCity(),
+                order.getDestinationArea(),
+                order.getDestinationAddress(),
+                order.getDestinationLatitude(),
+                order.getDestinationLongitude(),
+                order.getNotes(),
+                order.getOrderStatus(),
+                order.getPaymentStatus(),
+                order.getSubtotal(),
+                order.getShippingAmount(),
+                order.getTotalAmount(),
+                currency,
+                items,
+                order.getCreatedAt()
+        );
+    }
+
+    private ResponseStatusException badRequest(String message) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    private ResponseStatusException storeUnavailable() {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, "This store does not exist or is not published");
+    }
+
+    private String normalizeNotes(String value) {
+        if (value == null) {
+            return null;
+        }
+
+        String normalized = value.trim();
+
+        if (normalized.isEmpty()) {
+            return null;
+        }
+
+        if (normalized.length() > 2000) {
+            throw badRequest("Order notes cannot exceed 2000 characters");
+        }
+
+        return normalized;
+    }
+
+    private String merchantCurrency(MerchantEntity merchant) {
+        BeanWrapper values = PropertyAccessorFactory.forBeanPropertyAccess(merchant);
+
+        if (!values.isReadableProperty("currencyCode")) {
+            return "LYD";
+        }
+
+        Object raw = values.getPropertyValue("currencyCode");
+
+        if (raw == null) {
+            return "LYD";
+        }
+
+        String currency = raw.toString().trim().toUpperCase(Locale.ROOT);
+
+        return currency.matches("[A-Z]{3}") ? currency : "LYD";
+    }
+
+    private Map<Long, Integer> combineDuplicateProducts(List<PublicCreateOrderRequest.Item> items) {
+        Map<Long, Integer> quantities = new LinkedHashMap<>();
+
+        for (PublicCreateOrderRequest.Item item : items) {
+            if (item == null || item.productId() == null) {
+                throw badRequest("Product ID is required");
+            }
+
+            if (item.quantity() == null || item.quantity() <= 0
+            ) {
+                throw badRequest("Product quantity must be greater than zero");
+            }
+
+            try {
+                quantities.merge(item.productId(), item.quantity(), Math::addExact);
+            } catch (ArithmeticException exception) {
+                throw badRequest("Product quantity is too large");
+            }
+        }
+
+        return quantities;
+    }
+
+    private void validateRequest(PublicCreateOrderRequest request) {
+        if (request == null) {
+            throw badRequest("Order request is required");
+        }
+
+        if (request.customerName() == null || request.customerName().trim().isEmpty()) {
+            throw badRequest("Customer name is required");
+        }
+
+        if (request.customerEmail() == null || request.customerEmail().trim().isEmpty()) {
+            throw badRequest("Customer email is required");
+        }
+
+        if (request.items() == null || request.items().isEmpty()) {
+            throw badRequest("The order must contain at least one product");
         }
     }
 }

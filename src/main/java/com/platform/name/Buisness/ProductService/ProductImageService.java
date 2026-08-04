@@ -11,6 +11,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
@@ -32,21 +34,34 @@ import java.util.UUID;
 public class ProductImageService {
 
     private static final int MAX_IMAGES = 10;
-    private static final long MAX_FILE_SIZE = 8L * 1024L * 1024L;
+    private static final long MAX_FILE_SIZE = 2L * 1024L * 1024L;
+    private static final int REQUIRED_WIDTH = 1200;
+    private static final int REQUIRED_HEIGHT = 1200;
     private static final Duration UPLOAD_URL_DURATION = Duration.ofMinutes(5);
-    private static final Map<String, String> CONTENT_TYPE_EXTENSIONS = Map.of("image/jpeg", "jpg", "image/png", "png", "image/webp", "webp", "image/avif", "avif");
+    private static final Map<String, String> CONTENT_TYPE_EXTENSIONS = Map.of(
+            "image/jpeg", "jpg",
+            "image/png", "png",
+            "image/webp", "webp",
+            "image/avif", "avif"
+    );
+
     private final S3Client r2S3Client;
     private final S3Presigner r2S3Presigner;
     private final R2Properties r2Properties;
     private final ProductService productService;
     private final ProductRepository productRepository;
 
-
     @Transactional(readOnly = true)
-    public PresignedProductImageUpload createUploadUrl(Long merchantId, Long productId, String authProviderId, String contentType, Long fileSize) {
-
+    public PresignedProductImageUpload createUploadUrl(
+            Long merchantId,
+            Long productId,
+            String authProviderId,
+            String contentType,
+            Long fileSize,
+            Integer width,
+            Integer height
+    ) {
         Product product = productService.getProduct(merchantId, productId, authProviderId);
-
         int existingImageCount = product.getImages() == null ? 0 : product.getImages().size();
 
         if (existingImageCount >= MAX_IMAGES) {
@@ -54,57 +69,83 @@ public class ProductImageService {
         }
 
         String normalizedContentType = normalizeContentType(contentType);
-
         validateRequestedFileSize(fileSize);
+        validateRequiredDimensions(width, height);
 
         String extension = CONTENT_TYPE_EXTENSIONS.get(normalizedContentType);
-
         String objectKey = buildObjectKey(merchantId, productId, extension);
 
-        PutObjectRequest putObjectRequest = PutObjectRequest.builder().bucket(r2Properties.bucketName()).key(objectKey).contentType(normalizedContentType).build();
+        PutObjectRequest putObjectRequest = PutObjectRequest.builder()
+                .bucket(r2Properties.bucketName())
+                .key(objectKey)
+                .contentType(normalizedContentType)
+                .build();
 
         Instant expiresAt = Instant.now().plus(UPLOAD_URL_DURATION);
 
-        PutObjectPresignRequest presignRequest = PutObjectPresignRequest.builder().signatureDuration(UPLOAD_URL_DURATION)
-                        .putObjectRequest(putObjectRequest)
-                        .build();
+        PutObjectPresignRequest presignRequest = PutObjectPresignRequest.builder()
+                .signatureDuration(UPLOAD_URL_DURATION)
+                .putObjectRequest(putObjectRequest)
+                .build();
 
-        PresignedPutObjectRequest signedRequest =
-                r2S3Presigner.presignPutObject(presignRequest);
+        PresignedPutObjectRequest signedRequest = r2S3Presigner.presignPutObject(presignRequest);
 
-        return new PresignedProductImageUpload(signedRequest.url().toString(), objectKey, r2Properties.publicObjectUrl(objectKey),
+        return new PresignedProductImageUpload(
+                signedRequest.url().toString(),
+                objectKey,
+                r2Properties.publicObjectUrl(objectKey),
                 normalizedContentType,
-                expiresAt
+                expiresAt,
+                REQUIRED_WIDTH,
+                REQUIRED_HEIGHT
         );
     }
 
-
     @Transactional
-    public ConfirmedProductImage confirmUpload(Long merchantId, Long productId, String authProviderId, String objectKey) {
+    public ConfirmedProductImage confirmUpload(
+            Long merchantId,
+            Long productId,
+            String authProviderId,
+            String objectKey
+    ) {
         productService.getProduct(merchantId, productId, authProviderId);
 
         String normalizedObjectKey = validateAndNormalizeObjectKey(merchantId, productId, objectKey);
 
         ProductEntity product = productRepository.findByIdAndMerchantId(productId, merchantId)
-                        .orElseThrow(() -> new IllegalArgumentException("Product not found"));
+                .orElseThrow(() -> new IllegalArgumentException("Product not found"));
 
-        List<String> currentImages = product.getImages() == null ? new ArrayList<>() : new ArrayList<>(product.getImages());
+        List<String> currentImages = product.getImages() == null
+                ? new ArrayList<>()
+                : new ArrayList<>(product.getImages());
 
         if (currentImages.size() >= MAX_IMAGES) {
+            deleteUploadedObject(normalizedObjectKey);
             throw new IllegalArgumentException("A product can have at most 10 images");
         }
 
         HeadObjectResponse uploadedObject = loadUploadedObject(normalizedObjectKey);
-        String uploadedContentType = normalizeContentType(uploadedObject.contentType());
 
-        Long uploadedSize = uploadedObject.contentLength();
+        String uploadedContentType;
+        Long uploadedSize;
+        ProductImageDimensionsReader.Dimensions dimensions;
 
-        if (uploadedSize == null || uploadedSize <= 0) {
-            throw new IllegalArgumentException("The uploaded image is empty");
-        }
+        try {
+            uploadedContentType = normalizeContentType(uploadedObject.contentType());
+            uploadedSize = uploadedObject.contentLength();
+            validateUploadedFileSize(uploadedSize);
 
-        if (uploadedSize > MAX_FILE_SIZE) {
-            throw new IllegalArgumentException("The uploaded image cannot exceed 8 MB");
+            byte[] uploadedBytes = loadUploadedImageBytes(normalizedObjectKey);
+
+            if (uploadedBytes.length != uploadedSize) {
+                throw new IllegalArgumentException("The uploaded image size could not be verified");
+            }
+
+            dimensions = ProductImageDimensionsReader.read(uploadedBytes, uploadedContentType);
+            validateRequiredDimensions(dimensions.width(), dimensions.height());
+        } catch (IllegalArgumentException exception) {
+            deleteUploadedObject(normalizedObjectKey);
+            throw exception;
         }
 
         String publicUrl = r2Properties.publicObjectUrl(normalizedObjectKey);
@@ -112,18 +153,26 @@ public class ProductImageService {
         if (!currentImages.contains(publicUrl)) {
             currentImages.add(publicUrl);
             product.setImages(currentImages);
-
             productRepository.save(product);
         }
 
-        return new ConfirmedProductImage(normalizedObjectKey, publicUrl, List.copyOf(currentImages), uploadedContentType, uploadedSize);
+        return new ConfirmedProductImage(
+                normalizedObjectKey,
+                publicUrl,
+                List.copyOf(currentImages),
+                uploadedContentType,
+                uploadedSize,
+                dimensions.width(),
+                dimensions.height()
+        );
     }
 
     private HeadObjectResponse loadUploadedObject(String objectKey) {
-        try {HeadObjectRequest request = HeadObjectRequest.builder()
-                            .bucket(r2Properties.bucketName())
-                            .key(objectKey)
-                            .build();
+        try {
+            HeadObjectRequest request = HeadObjectRequest.builder()
+                    .bucket(r2Properties.bucketName())
+                    .key(objectKey)
+                    .build();
 
             return r2S3Client.headObject(request);
         } catch (S3Exception exception) {
@@ -132,6 +181,33 @@ public class ProductImageService {
             }
 
             throw new IllegalStateException("Could not verify the uploaded image", exception);
+        }
+    }
+
+    private byte[] loadUploadedImageBytes(String objectKey) {
+        try {
+            GetObjectRequest request = GetObjectRequest.builder()
+                    .bucket(r2Properties.bucketName())
+                    .key(objectKey)
+                    .range("bytes=0-" + MAX_FILE_SIZE)
+                    .build();
+
+            return r2S3Client.getObjectAsBytes(request).asByteArray();
+        } catch (S3Exception exception) {
+            throw new IllegalStateException("Could not inspect the uploaded image", exception);
+        }
+    }
+
+    private void deleteUploadedObject(String objectKey) {
+        try {
+            DeleteObjectRequest request = DeleteObjectRequest.builder()
+                    .bucket(r2Properties.bucketName())
+                    .key(objectKey)
+                    .build();
+
+            r2S3Client.deleteObject(request);
+        } catch (S3Exception ignored) {
+            // The invalid upload is rejected even if cleanup must be retried by storage lifecycle rules.
         }
     }
 
@@ -174,7 +250,29 @@ public class ProductImageService {
         }
 
         if (fileSize > MAX_FILE_SIZE) {
-            throw new IllegalArgumentException("The image cannot exceed 8 MB");
+            throw new IllegalArgumentException("The optimized image cannot exceed 2 MB");
+        }
+    }
+
+    private void validateUploadedFileSize(Long fileSize) {
+        if (fileSize == null || fileSize <= 0) {
+            throw new IllegalArgumentException("The uploaded image is empty");
+        }
+
+        if (fileSize > MAX_FILE_SIZE) {
+            throw new IllegalArgumentException("The uploaded image cannot exceed 2 MB");
+        }
+    }
+
+    private void validateRequiredDimensions(Integer width, Integer height) {
+        if (width == null || height == null) {
+            throw new IllegalArgumentException("Image dimensions are required");
+        }
+
+        if (width != REQUIRED_WIDTH || height != REQUIRED_HEIGHT) {
+            throw new IllegalArgumentException(
+                    "Product images must be exactly " + REQUIRED_WIDTH + " x " + REQUIRED_HEIGHT + " pixels"
+            );
         }
     }
 
@@ -182,7 +280,25 @@ public class ProductImageService {
         return "merchants/" + merchantId + "/products/" + productId + "/" + UUID.randomUUID() + "." + extension;
     }
 
-    public record PresignedProductImageUpload(String uploadUrl, String objectKey, String publicUrl, String contentType, Instant expiresAt) { }
+    public record PresignedProductImageUpload(
+            String uploadUrl,
+            String objectKey,
+            String publicUrl,
+            String contentType,
+            Instant expiresAt,
+            Integer width,
+            Integer height
+    ) {
+    }
 
-    public record ConfirmedProductImage(String objectKey, String publicUrl, List<String> images, String contentType, Long fileSize) { }
+    public record ConfirmedProductImage(
+            String objectKey,
+            String publicUrl,
+            List<String> images,
+            String contentType,
+            Long fileSize,
+            Integer width,
+            Integer height
+    ) {
+    }
 }
