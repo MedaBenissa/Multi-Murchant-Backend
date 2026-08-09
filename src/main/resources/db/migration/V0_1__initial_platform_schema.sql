@@ -1,4 +1,4 @@
--- Baseline schema for a new installation. Generated from the entity model that
+-- Initial schema for a new installation. Generated from the entity model that
 -- existed before the versioned integration migrations (V1+) were introduced.
 -- Do not edit this migration after it has been released.
 
