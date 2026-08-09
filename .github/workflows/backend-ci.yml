@@ -71,8 +71,10 @@ jobs:
         run: ./gradlew test
 
   security:
-    name: Security
+    name: CodeQL (public repositories only)
     needs: test
+    # GitHub Free cannot accept CodeQL uploads from private repositories.
+    if: ${{ github.event.repository.private == false }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
