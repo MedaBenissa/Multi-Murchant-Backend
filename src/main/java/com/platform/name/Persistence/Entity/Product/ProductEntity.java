@@ -1,6 +1,8 @@
 package com.platform.name.Persistence.Entity.Product;
 
+import com.platform.name.Domain.Product.DigitalDeliveryType;
 import com.platform.name.Domain.Product.ProductStatus;
+import com.platform.name.Domain.Product.ProductType;
 import jakarta.persistence.*;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -49,7 +51,7 @@ public class ProductEntity {
     @Column(name = "slug", nullable = false, length = 180)
     private String slug;
 
-    @Column(name = "description", nullable = false)
+    @Column(name = "description", nullable = false, length = 3000)
     private String description;
 
     @Column(name = "price", nullable = false, precision = 19, scale = 2)
@@ -60,6 +62,18 @@ public class ProductEntity {
 
     @Column(name = "stockQuantity", nullable = false)
     private Integer stockQuantity;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "product_type", nullable = false, length = 30)
+    @Builder.Default
+    private ProductType productType = ProductType.Physical;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "digital_delivery_type", length = 30)
+    private DigitalDeliveryType digitalDeliveryType;
+
+    @Column(name = "digital_instructions", length = 4000)
+    private String digitalInstructions;
 
     @Column(name = "width_cm", nullable = false, precision = 19, scale = 2)
     @Builder.Default
@@ -109,6 +123,21 @@ public class ProductEntity {
     @Builder.Default
     private List<String> images = new ArrayList<>();
 
+    @ElementCollection
+    @CollectionTable(name = "product_colors", joinColumns = @JoinColumn(name = "product_id"))
+    @AttributeOverrides({
+            @AttributeOverride(name = "name", column = @Column(name = "color_name", nullable = false, length = 80)),
+            @AttributeOverride(name = "hex", column = @Column(name = "color_hex", nullable = false, length = 7)),
+            @AttributeOverride(name = "sku", column = @Column(name = "color_sku", length = 120)),
+            @AttributeOverride(name = "imageUrls", column = @Column(name = "color_image_urls", nullable = false, columnDefinition = "TEXT")),
+            @AttributeOverride(name = "price", column = @Column(name = "color_price", nullable = false, precision = 19, scale = 2)),
+            @AttributeOverride(name = "unitCost", column = @Column(name = "color_unit_cost", precision = 19, scale = 2)),
+            @AttributeOverride(name = "stockQuantity", column = @Column(name = "color_stock_quantity", nullable = false))
+    })
+    @OrderColumn(name = "sort_order")
+    @Builder.Default
+    private List<ProductColorEmbeddable> colors = new ArrayList<>();
+
     @Column(name = "createdAt", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -119,6 +148,7 @@ public class ProductEntity {
     protected void onCreate() {
         Instant now = Instant.now();
 
+        if (productType == null) productType = ProductType.Physical;
         createdAt = now;
         updatedAt = now;
     }

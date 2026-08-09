@@ -1,5 +1,9 @@
 package com.platform.name.Domain.Store.StorefrontRR;
 
+
+import com.platform.name.Domain.Product.ProductType;
+import com.platform.name.Domain.Product.ProductColor;
+
 import java.math.BigDecimal;
 import java.util.List;
 
@@ -14,6 +18,9 @@ public record StorefrontProductResponse(
         String status,
         Integer stockQuantity,
         boolean inStock,
-        boolean featured
+        boolean featured,
+        ProductType productType,
+        String digitalInstructions,
+        List<ProductColor> colors
 ) {
 }

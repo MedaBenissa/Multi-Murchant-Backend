@@ -52,6 +52,11 @@ public class DarbAssabilConnectionStore {
     }
 
     @Transactional
+    public Optional<DarbAssabilConnectionEntity> findForUpdate(Long merchantId) {
+        return repository.findByMerchantIdForUpdate(merchantId);
+    }
+
+    @Transactional
     public DarbAssabilConnectionEntity markVerified(
             DarbAssabilConnectionEntity connection,
             Instant verifiedAt

@@ -25,7 +25,6 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/merchants/{merchantId}/integrations/erpnext")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "http://localhost:5173")
 public class ErpNextIntegrationController {
     private final ErpNextOAuthService oauthService;
     private final ErpNextProductPreviewService productPreviewService;

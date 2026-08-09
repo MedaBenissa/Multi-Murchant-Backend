@@ -1,6 +1,7 @@
 package com.platform.name.Integration.ErpNext.DarbAssabil;
 
 import com.platform.name.Buisness.Exceptions.Integration.DarbAssabilIntegrationException;
+import com.platform.name.Buisness.Store.StorefrontService;
 import com.platform.name.Config.DarbAssabil.DarbAssabilIntegrationProperties;
 import com.platform.name.Domain.Integration.ErpNext.DarbAssabil.DarbAssabilConnectionStatus;
 import com.platform.name.Domain.Integration.ErpNext.DarbAssabil.RR.ConnectDarbAssabilRequest;
@@ -8,6 +9,7 @@ import com.platform.name.Domain.Integration.ErpNext.DarbAssabil.RR.DarbAssabilCo
 import com.platform.name.Persistence.Entity.Integration.ErpNext.DarbAssabil.DarbAssabilConnectionEntity;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
 import java.time.Instant;
@@ -18,17 +20,20 @@ public class DarbAssabilConnectionService {
     private final DarbAssabilIntegrationProperties properties;
     private final DarbAssabilClient client;
     private final DarbAssabilConnectionStore connectionStore;
+    private final StorefrontService storefrontService;
 
     public DarbAssabilConnectionService(
             DarbAssabilMerchantAccessService accessService,
             DarbAssabilIntegrationProperties properties,
             DarbAssabilClient client,
-            DarbAssabilConnectionStore connectionStore
+            DarbAssabilConnectionStore connectionStore,
+            StorefrontService storefrontService
     ) {
         this.accessService = accessService;
         this.properties = properties;
         this.client = client;
         this.connectionStore = connectionStore;
+        this.storefrontService = storefrontService;
     }
 
     public DarbAssabilConnectionResponse connect(
@@ -88,9 +93,16 @@ public class DarbAssabilConnectionService {
         }
     }
 
+    @Transactional
     public void disconnect(Long merchantId, String authProviderSubject) {
         accessService.requireIntegrationAdministrator(merchantId, authProviderSubject);
-        requireConnection(merchantId);
+        connectionStore.findForUpdate(merchantId)
+                .orElseThrow(() -> new DarbAssabilIntegrationException(
+                        HttpStatus.NOT_FOUND,
+                        "DARB_ASSABIL_NOT_CONNECTED",
+                        "Darb Assabil is not connected for this merchant"
+                ));
+        storefrontService.unpublishAfterDarbAssabilDisconnect(merchantId);
         connectionStore.delete(merchantId);
     }
 

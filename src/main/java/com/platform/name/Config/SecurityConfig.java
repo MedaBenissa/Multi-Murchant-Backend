@@ -24,8 +24,9 @@ public class SecurityConfig {
         return http
                 .securityMatcher(
                         "/api/public/storefronts/**",
+                        "/api/public/webhooks/**",
                         "/api/v1/public/**",
-                        "/actuator/health"
+                        "/actuator/health/**"
                 )
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(Customizer.withDefaults())

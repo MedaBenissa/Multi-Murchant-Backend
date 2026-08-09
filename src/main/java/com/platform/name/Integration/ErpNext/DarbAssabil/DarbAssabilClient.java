@@ -263,12 +263,7 @@ public class DarbAssabilClient {
             if (status < 200 || status >= 300) {
                 String detail = safeRemoteError(body);
 
-                log.warn(
-                        "Darb Assabil returned HTTP {} for {}: {}",
-                        status,
-                        request.uri().getPath(),
-                        detail == null ? "No provider message" : detail
-                );
+                log.warn("Darb Assabil request failed");
 
                 if (pickupDetailsRequired(detail)) {
                     throw remoteFailure(
@@ -285,9 +280,7 @@ public class DarbAssabilClient {
                 throw remoteFailure(
                         mappedStatus,
                         "DARB_ASSABIL_REQUEST_FAILED",
-                        detail == null
-                                ? "Darb Assabil could not complete the shipping request"
-                                : detail
+                        "Darb Assabil could not complete the shipping request"
                 );
             }
 
@@ -327,11 +320,10 @@ public class DarbAssabilClient {
         }
         boolean successful = root.path("status").asBoolean(false);
         if (!successful) {
-            String message = firstMessage(root.path("messages"));
             throw remoteFailure(
                     HttpStatus.BAD_GATEWAY,
                     "DARB_ASSABIL_REMOTE_REJECTED",
-                    message == null ? "Darb Assabil rejected the request" : message
+                    "Darb Assabil rejected the request"
             );
         }
         return new DarbAssabilApiResponse(

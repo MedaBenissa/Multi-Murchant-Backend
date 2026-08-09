@@ -16,7 +16,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.web.bind.annotation.CrossOrigin;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -30,7 +29,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/v1/merchants/{merchantId}/integrations/darb-assabil")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "http://localhost:5173")
 public class DarbAssabilIntegrationController {
     private final DarbAssabilConnectionService connectionService;
     private final DarbAssabilCatalogService catalogService;
@@ -153,30 +151,38 @@ public class DarbAssabilIntegrationController {
             @PathVariable Long merchantId,
             @PathVariable Long orderId
     ) {
-        Order synchronize =shipmentService.syncForOrder(
-                merchantId,
-                orderId,
-                jwt.getSubject()
-        );
+        Order synchronizedOrder =
+                shipmentService.syncForOrder(
+                        merchantId,
+                        orderId,
+                        jwt.getSubject()
+                );
 
-        if (shouldAutoCancelLocalOrder(synchronize)) {
-            synchronize =
-            orderService.cancelOrder(
-                    merchantId,
-                    orderId,
-                    jwt.getSubject()
-            );
-        } else if (shouldAutoCompleteLocalOrder(synchronize)) {
-            synchronize =
-            orderService.updateOrderStatus(
-                    merchantId,
-                    orderId,
-                    jwt.getSubject(),
-                    OrderStatus.Completed
-            );
+        /*
+         * When Darb confirms that an unpaid shipment was deleted or
+         * cancelled, keep the local commerce state consistent as well.
+         *
+         * Paid orders are excluded because they need the explicit refund
+         * workflow instead of silently changing financial state during sync.
+         */
+        if (shouldAutoCancelLocalOrder(synchronizedOrder)) {
+            synchronizedOrder =
+                    orderService.cancelOrder(
+                            merchantId,
+                            orderId,
+                            jwt.getSubject()
+                    );
+        } else if (shouldAutoCompleteLocalOrder(synchronizedOrder)) {
+            synchronizedOrder =
+                    orderService.updateOrderStatus(
+                            merchantId,
+                            orderId,
+                            jwt.getSubject(),
+                            OrderStatus.Completed
+                    );
         }
 
-        return ResponseEntity.ok(synchronize);
+        return ResponseEntity.ok(synchronizedOrder);
     }
 
     @DeleteMapping("/orders/{orderId}/shipment")
@@ -222,7 +228,7 @@ public class DarbAssabilIntegrationController {
     ) {
         if (
                 order == null ||
-                        order.getOrderStatus() != OrderStatus.Confirmed
+                order.getOrderStatus() != OrderStatus.Confirmed
         ) {
             return false;
         }
@@ -242,13 +248,13 @@ public class DarbAssabilIntegrationController {
     ) {
         if (
                 order == null ||
-                        (
-                                order.getOrderStatus() != OrderStatus.Pending &&
-                                        order.getOrderStatus() != OrderStatus.Confirmed
-                        ) ||
-                        order.getPaymentStatus() == PaymentStatus.Paid ||
-                        order.getPaymentStatus() == PaymentStatus.Refunded ||
-                        order.getPaymentStatus() == PaymentStatus.Cancelled
+                (
+                        order.getOrderStatus() != OrderStatus.Pending &&
+                        order.getOrderStatus() != OrderStatus.Confirmed
+                ) ||
+                order.getPaymentStatus() == PaymentStatus.Paid ||
+                order.getPaymentStatus() == PaymentStatus.Refunded ||
+                order.getPaymentStatus() == PaymentStatus.Cancelled
         ) {
             return false;
         }
@@ -258,7 +264,7 @@ public class DarbAssabilIntegrationController {
 
         if (
                 shipment == null ||
-                        shipment.getRemoteStatus() == null
+                shipment.getRemoteStatus() == null
         ) {
             return false;
         }

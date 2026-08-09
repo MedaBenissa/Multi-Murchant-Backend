@@ -7,6 +7,8 @@ import org.springframework.stereotype.Component;
 
 import java.net.IDN;
 import java.net.InetAddress;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.UnknownHostException;
@@ -65,11 +67,7 @@ public class ErpNextSiteValidator {
             }
 
             for (InetAddress address : addresses) {
-                if (address.isAnyLocalAddress()
-                        || address.isLoopbackAddress()
-                        || address.isLinkLocalAddress()
-                        || address.isSiteLocalAddress()
-                        || address.isMulticastAddress()) {
+                if (!isRoutablePublicAddress(address)) {
                     throw invalidSite();
                 }
             }
@@ -80,6 +78,52 @@ public class ErpNextSiteValidator {
                     "The ERPNext site address could not be resolved"
             );
         }
+    }
+
+    /** Rejects all non-public, documentation and special-use address ranges. */
+    private boolean isRoutablePublicAddress(InetAddress address) {
+        if (address.isAnyLocalAddress()
+                || address.isLoopbackAddress()
+                || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress()
+                || address.isMulticastAddress()) {
+            return false;
+        }
+        byte[] bytes = address.getAddress();
+        if (address instanceof Inet4Address) {
+            int first = Byte.toUnsignedInt(bytes[0]);
+            int second = Byte.toUnsignedInt(bytes[1]);
+            int third = Byte.toUnsignedInt(bytes[2]);
+            if (first == 0 || first == 10 || first == 127 || first >= 224) return false;
+            if (first == 100 && second >= 64 && second <= 127) return false; // Shared address space.
+            if (first == 169 && second == 254) return false;
+            if (first == 172 && second >= 16 && second <= 31) return false;
+            if (first == 192 && (second == 0 || second == 168 || second == 88 && third == 99 || second == 0 && third == 2)) return false;
+            if (first == 198 && (second == 18 || second == 19 || second == 51 && third == 100)) return false;
+            return !(first == 203 && second == 0 && third == 113);
+        }
+        if (!(address instanceof Inet6Address)) return false;
+        int first = Byte.toUnsignedInt(bytes[0]);
+        int second = Byte.toUnsignedInt(bytes[1]);
+        if ((first & 0xfe) == 0xfc || (first == 0xfe && (second & 0xc0) == 0x80)) return false; // ULA/link local.
+        if (first == 0xff) return false;
+        // IPv4-mapped IPv6 addresses must receive the IPv4 special-range checks too.
+        boolean mapped = true;
+        for (int index = 0; index < 10; index++) mapped &= bytes[index] == 0;
+        if (mapped && bytes[10] == (byte) 0xff && bytes[11] == (byte) 0xff) {
+            try {
+                return isRoutablePublicAddress(InetAddress.getByAddress(new byte[]{bytes[12], bytes[13], bytes[14], bytes[15]}));
+            } catch (UnknownHostException ignored) {
+                return false;
+            }
+        }
+        // Unspecified/loopback and the documentation range 2001:db8::/32.
+        boolean allZero = true;
+        for (byte value : bytes) allZero &= value == 0;
+        if (allZero || (first == 0x20 && second == 0x01 && bytes[2] == 0x0d && bytes[3] == (byte) 0xb8)) return false;
+        boolean loopback = true;
+        for (int index = 0; index < 15; index++) loopback &= bytes[index] == 0;
+        return !(loopback && bytes[15] == 1);
     }
 
     private ErpNextIntegrationException invalidSite() {

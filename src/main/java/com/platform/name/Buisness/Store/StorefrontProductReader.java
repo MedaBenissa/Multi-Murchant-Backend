@@ -1,6 +1,7 @@
 package com.platform.name.Buisness.Store;
 
 import com.platform.name.Domain.Product.ProductStatus;
+import com.platform.name.Domain.Product.ProductColor;
 import com.platform.name.Domain.Store.StorefrontRR.StorefrontProductResponse;
 import com.platform.name.Persistence.Entity.Product.ProductEntity;
 import com.platform.name.Persistence.Entity.Product.ProductRepository;
@@ -43,7 +44,19 @@ public class StorefrontProductReader {
                 product.getProductStatus().name(),
                 stockQuantity,
                 stockQuantity > 0,
-                product.isFeatured()
+                product.isFeatured(),
+                product.getProductType(),
+                product.getDigitalInstructions(),
+                product.getColors() == null ? List.of() : product.getColors().stream()
+                        .map(color -> new ProductColor(
+                                color.getName(),
+                                color.getHex(),
+                                color.getSku(),
+                                color.getImageUrls() == null ? List.of() : List.copyOf(color.getImageUrls()),
+                                color.getPrice(),
+                                color.getUnitCost(),
+                                color.getStockQuantity()
+                        )).toList()
         );
     }
 }

@@ -1,9 +1,8 @@
 package com.platform.name.Domain.Store.Public;
 
-import com.platform.name.Domain.Merchant.Merchant;
-import com.platform.name.Domain.Product.Product;
+import com.platform.name.Domain.Product.ProductType;
+import com.platform.name.Domain.Product.ProductColor;
 import com.platform.name.Domain.Store.*;
-import org.springframework.data.domain.Page;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -67,7 +66,9 @@ public record PublicStorefrontResponse(
             String status,
             Integer stockQuantity,
             boolean inStock,
-            boolean featured
+            boolean featured,
+            ProductType productType,
+            List<ProductColor> colors
     ) {
     }
 }

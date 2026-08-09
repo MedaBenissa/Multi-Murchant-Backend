@@ -1,0 +1,2 @@
+ALTER TABLE products
+    ALTER COLUMN description TYPE VARCHAR(3000);

@@ -21,6 +21,13 @@ public class Product {
     private BigDecimal price;
     private BigDecimal unitCost;
     private Integer stockQuantity;
+    private ProductType productType;
+    private DigitalDeliveryType digitalDeliveryType;
+    private String digitalInstructions;
+    private long digitalAvailableCodeCount;
+    private long digitalReservedCodeCount;
+    private long digitalDeliveredCodeCount;
+    private long digitalRevokedCodeCount;
     private BigDecimal widthCM;
     private BigDecimal heightCM;
     private BigDecimal lengthCM;
@@ -30,6 +37,7 @@ public class Product {
     private ProductStatus productStatus;
     private boolean featured;
     private List<String> images;
+    private List<ProductColor> colors;
     private Instant createdAt;
     private Instant updatedAt;
 }

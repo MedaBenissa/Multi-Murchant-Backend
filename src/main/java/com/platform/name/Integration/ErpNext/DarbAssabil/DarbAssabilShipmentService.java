@@ -8,6 +8,9 @@ import com.platform.name.Domain.Integration.ErpNext.DarbAssabil.DarbAssabilShipm
 import com.platform.name.Domain.Integration.ErpNext.DarbAssabil.RR.DarbAssabilApiResponse;
 import com.platform.name.Domain.Order.Order;
 import com.platform.name.Domain.Order.OrderStatus;
+import com.platform.name.Domain.Order.PaymentMethod;
+import com.platform.name.Domain.Order.PaymentStatus;
+import com.platform.name.Domain.Product.ProductType;
 import com.platform.name.Persistence.Entity.Integration.ErpNext.DarbAssabil.*;
 import com.platform.name.Persistence.Entity.Order.OrderEntity;
 import com.platform.name.Persistence.Entity.Order.OrderItemEntity;
@@ -24,6 +27,8 @@ import java.util.*;
 @Service
 public class DarbAssabilShipmentService {
     private static final String PROVIDER = "DARB_ASSABIL";
+    private static final String BANK_TRANSFER_NOTE = "الدفع عن طريق تحويل مصرفي. يتم تحصيل رسوم التوصيل فقط.";
+    private static final String EZONE_PAY_NOTE = "تم دفع قيمة المنتجات إلكترونيًا عن طريق إيزون باي. يتم تحصيل رسوم التوصيل فقط.";
 
     private final DarbAssabilMerchantAccessService accessService;
     private final DarbAssabilConnectionService connectionService;
@@ -54,6 +59,11 @@ public class DarbAssabilShipmentService {
     @Transactional(noRollbackFor = DarbAssabilIntegrationException.class)
     public Order createForOrder(Long merchantId, Long orderId, String authProviderSubject) {
         accessService.requireIntegrationAdministrator(merchantId, authProviderSubject);
+        return dispatchForOrder(merchantId, orderId);
+    }
+
+    @Transactional(noRollbackFor = DarbAssabilIntegrationException.class)
+    public Order dispatchForOrder(Long merchantId, Long orderId) {
 
         OrderEntity order = orderRepository
                 .findDetailsByIdAndMerchantIdForUpdate(
@@ -94,11 +104,11 @@ public class DarbAssabilShipmentService {
 
         DarbAssabilShipmentEntity shipment = existing == null
                 ? DarbAssabilShipmentEntity.builder()
-                    .merchantId(merchantId)
-                    .order(order)
-                    .status(DarbAssabilShipmentCreationStatus.Creating)
-                    .attemptCount(0)
-                    .build()
+                .merchantId(merchantId)
+                .order(order)
+                .status(DarbAssabilShipmentCreationStatus.Creating)
+                .attemptCount(0)
+                .build()
                 : existing;
 
         shipment.setStatus(DarbAssabilShipmentCreationStatus.Creating);
@@ -163,6 +173,55 @@ public class DarbAssabilShipmentService {
             notificationService.darbShipmentFailed(order);
             throw exception;
         }
+    }
+
+    /**
+     * Stores dispatch intent in the database. Remote network I/O is performed later by the
+     * bounded worker so payment approval never holds a database transaction open.
+     */
+    @Transactional
+    public void queueForEligibleOrder(OrderEntity order) {
+        if (order == null || !PROVIDER.equalsIgnoreCase(order.getShippingProvider())) return;
+        if (order.getOrderStatus() == OrderStatus.Cancelled || order.getOrderStatus() == OrderStatus.Completed) return;
+        if ((order.getPaymentMethod() == PaymentMethod.BankTransfer || order.getPaymentMethod() == PaymentMethod.EzonePay)
+                && order.getPaymentStatus() != PaymentStatus.Paid) return;
+        DarbAssabilShipmentEntity shipment = shipmentRepository.findByOrder_Id(order.getId()).orElse(null);
+        if (shipment != null && shipment.getStatus() == DarbAssabilShipmentCreationStatus.Created) return;
+        if (shipment == null) {
+            shipment = DarbAssabilShipmentEntity.builder()
+                    .merchantId(order.getMerchantId())
+                    .order(order)
+                    .status(DarbAssabilShipmentCreationStatus.Creating)
+                    .attemptCount(0)
+                    .build();
+        } else {
+            shipment.setStatus(DarbAssabilShipmentCreationStatus.Creating);
+            shipment.setLastErrorCode(null);
+            shipment.setLastErrorMessage(null);
+        }
+        shipmentRepository.save(shipment);
+        order.setDarbAssabilShipment(shipment);
+    }
+
+    // Kept as an explicit maintenance operation only. Shipment dispatch is merchant-triggered;
+    // a payment update must never create a remote shipment by itself.
+    public void dispatchQueuedShipments() {
+        List<DarbAssabilShipmentEntity> candidates = new ArrayList<>();
+        candidates.addAll(shipmentRepository.findTop20ByStatusAndAttemptCountLessThanOrderByUpdatedAtAsc(
+                DarbAssabilShipmentCreationStatus.Creating, 5
+        ));
+        candidates.addAll(shipmentRepository.findTop20ByStatusAndAttemptCountLessThanOrderByUpdatedAtAsc(
+                DarbAssabilShipmentCreationStatus.Failed, 5
+        ));
+        candidates.stream().limit(20).forEach(shipment -> {
+            try {
+                dispatchForOrder(shipment.getMerchantId(), shipment.getOrder().getId());
+            } catch (DarbAssabilIntegrationException ignored) {
+                // The service persists a redacted error and leaves the shipment retryable.
+            } catch (RuntimeException ignored) {
+                // A transient database or provider error is retried by the next bounded run.
+            }
+        });
     }
 
     @Transactional(noRollbackFor = DarbAssabilIntegrationException.class)
@@ -281,9 +340,9 @@ public class DarbAssabilShipmentService {
 
         if (
                 shipment == null ||
-                shipment.getStatus() !=
-                        DarbAssabilShipmentCreationStatus.Created ||
-                blank(shipment.getRemoteShipmentId())
+                        shipment.getStatus() !=
+                                DarbAssabilShipmentCreationStatus.Created ||
+                        blank(shipment.getRemoteShipmentId())
         ) {
             return OrderConverter.converToOrder(order);
         }
@@ -420,9 +479,9 @@ public class DarbAssabilShipmentService {
 
         if (
                 shipment == null ||
-                shipment.getStatus() !=
-                        DarbAssabilShipmentCreationStatus.Created ||
-                blank(shipment.getRemoteShipmentId())
+                        shipment.getStatus() !=
+                                DarbAssabilShipmentCreationStatus.Created ||
+                        blank(shipment.getRemoteShipmentId())
         ) {
             throw invalid(
                     "This order does not have a created Darb Assabil shipment"
@@ -438,15 +497,15 @@ public class DarbAssabilShipmentService {
     ) {
         if (
                 data == null ||
-                data.isNull()
+                        data.isNull()
         ) {
             return null;
         }
 
         if (
                 data.isObject() &&
-                data.has("results") &&
-                data.get("results").isArray()
+                        data.has("results") &&
+                        data.get("results").isArray()
         ) {
             JsonNode results = data.get("results");
 
@@ -459,20 +518,21 @@ public class DarbAssabilShipmentService {
 
                 if (
                         id != null &&
-                        id.equals(remoteShipmentId)
+                                id.equals(remoteShipmentId)
                 ) {
                     return candidate;
                 }
             }
 
-            return results.isEmpty()
-                    ? null
-                    : results.get(0);
+            // A list response is not proof that this order's shipment was found.
+            // Falling back to the first entry could attach another customer's
+            // shipment status to this order.
+            return null;
         }
 
         if (
                 data.isObject() &&
-                data.has("status")
+                        data.has("status")
         ) {
             return data;
         }
@@ -535,6 +595,21 @@ public class DarbAssabilShipmentService {
         if (order.getOrderStatus() == OrderStatus.Cancelled || order.getOrderStatus() == OrderStatus.Completed) {
             throw invalid("A cancelled or completed order cannot be sent to Darb Assabil");
         }
+        if (order.getPaymentMethod() == PaymentMethod.BankTransfer
+                && order.getPaymentStatus() != PaymentStatus.Paid) {
+            throw invalid(
+                    "A bank transfer order can be sent only after it is marked as paid"
+            );
+        }
+        if (order.getPaymentMethod() == PaymentMethod.EzonePay
+                && order.getPaymentStatus() != PaymentStatus.Paid) {
+            throw invalid("An Ezone Pay order can be shipped only after the online product payment is confirmed");
+        }
+        if (order.getPaymentStatus() == PaymentStatus.Cancelled
+                || order.getPaymentStatus() == PaymentStatus.Refunded
+                || order.getPaymentStatus() == PaymentStatus.Failed) {
+            throw invalid("An order without an active payment cannot be sent to Darb Assabil");
+        }
         required(order.getShippingServiceId(), "The Darb Assabil service snapshot is missing");
         required(order.getShippingPaymentBy(), "The Darb Assabil payment policy snapshot is missing");
         required(order.getShippingCurrency(), "The shipping currency snapshot is missing");
@@ -543,10 +618,11 @@ public class DarbAssabilShipmentService {
         validateCountry(order.getDestinationCountryCode());
         required(order.getDestinationCity(), "Destination city is required");
         required(order.getDestinationArea(), "Destination area is required");
-        if (order.getItems() == null || order.getItems().isEmpty()) {
-            throw invalid("The order has no products");
+        List<OrderItemEntity> physicalItems = physicalItems(order);
+        if (physicalItems.isEmpty()) {
+            throw invalid("This order does not contain physical products to ship");
         }
-        for (OrderItemEntity item : order.getItems()) {
+        for (OrderItemEntity item : physicalItems) {
             dimension(item.getWidthCM(), "width");
             dimension(item.getHeightCM(), "height");
             dimension(item.getLengthCM(), "length");
@@ -566,12 +642,16 @@ public class DarbAssabilShipmentService {
     private Map<String, Object> shipmentPayload(OrderEntity order, String contactId) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("service", required(order.getShippingServiceId(), "Shipping service is required"));
-        String notes = trim(order.getNotes());
+        String notes = shipmentNotes(order);
         if (notes != null) payload.put("notes", truncate(notes, 1000));
         payload.put("contacts", List.of(contactId));
+        payload.put(
+                "tags",
+                List.of(truncate(required(order.getCustomerName(), "Customer name is required"), 100))
+        );
 
         List<Map<String, Object>> products = new ArrayList<>();
-        for (OrderItemEntity item : order.getItems()) {
+        for (OrderItemEntity item : physicalItems(order)) {
             Map<String, Object> product = new LinkedHashMap<>();
             product.put("title", providerTitle(item));
             product.put("quantity", item.getQuantity());
@@ -588,12 +668,14 @@ public class DarbAssabilShipmentService {
                             order.getShippingCurrency()
                     )
             );
-            product.put("isChargeable", false); // COD/card behavior belongs to the later payment integration.
+            // Cash orders collect the product value plus delivery. Bank transfer
+            // and Ezone Pay collect only delivery because products were paid separately.
+            product.put("isChargeable", order.getPaymentMethod() == PaymentMethod.Cash);
             products.add(product);
         }
         payload.put("products", products);
         payload.put("allowSplitting", false);
-        payload.put("paymentBy", order.getShippingPaymentBy().trim().toLowerCase(Locale.ROOT));
+        payload.put("paymentBy", "receiver");
         payload.put("to", destinationPayload(order));
         payload.put("isPickup", false);
         payload.put("allowCardPayment", false);
@@ -606,6 +688,28 @@ public class DarbAssabilShipmentService {
          * so no provider metadata is required for shipment creation.
          */
         return payload;
+    }
+
+    private List<OrderItemEntity> physicalItems(OrderEntity order) {
+        if (order == null || order.getItems() == null) {
+            return List.of();
+        }
+        return order.getItems().stream()
+                .filter(item -> item.getProductType() != ProductType.Digital)
+                .toList();
+    }
+
+    private String shipmentNotes(OrderEntity order) {
+        String customerNotes = trim(order.getNotes());
+        String paymentNote = switch (order.getPaymentMethod()) {
+            case BankTransfer -> BANK_TRANSFER_NOTE;
+            case EzonePay -> EZONE_PAY_NOTE;
+            case Cash -> null;
+        };
+
+        if (paymentNote == null) return customerNotes;
+        if (customerNotes == null) return paymentNote;
+        return paymentNote + "\n\n" + customerNotes;
     }
 
     private Map<String, Object> destinationPayload(OrderEntity order) {
@@ -626,7 +730,10 @@ public class DarbAssabilShipmentService {
 
     private String providerTitle(OrderItemEntity item) {
         String title = trim(item.getProductName());
-        if (title != null && title.length() >= 3) return truncate(title, 100);
+        String color = trim(item.getColorName());
+        if (title != null && title.length() >= 3) {
+            return truncate(color == null ? title : title + " - " + color, 100);
+        }
         return "Item " + item.getProductId();
     }
 

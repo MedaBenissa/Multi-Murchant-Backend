@@ -41,5 +41,10 @@ class ErpNextSiteValidatorTests {
                 ErpNextIntegrationException.class,
                 () -> validator.normalizeAndValidate("https://169.254.169.254")
         );
+        assertThrows(ErpNextIntegrationException.class, () -> validator.normalizeAndValidate("https://100.64.0.1"));
+        assertThrows(ErpNextIntegrationException.class, () -> validator.normalizeAndValidate("https://192.0.2.1"));
+        assertThrows(ErpNextIntegrationException.class, () -> validator.normalizeAndValidate("https://198.18.0.1"));
+        assertThrows(ErpNextIntegrationException.class, () -> validator.normalizeAndValidate("https://[fc00::1]"));
+        assertThrows(ErpNextIntegrationException.class, () -> validator.normalizeAndValidate("https://[2001:db8::1]"));
     }
 }

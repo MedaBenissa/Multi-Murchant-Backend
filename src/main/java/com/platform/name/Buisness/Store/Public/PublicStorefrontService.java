@@ -1,6 +1,8 @@
 package com.platform.name.Buisness.Store.Public;
 
+import com.platform.name.Buisness.Subscription.MerchantSubscriptionService;
 import com.platform.name.Domain.Product.ProductStatus;
+import com.platform.name.Domain.Product.ProductColor;
 import com.platform.name.Domain.Store.Public.PublicStorefrontResponse;
 import com.platform.name.Domain.Store.StorefrontPageType;
 import com.platform.name.Domain.Store.StorefrontStatus;
@@ -41,6 +43,7 @@ public class PublicStorefrontService {
     private final StorefrontRepository storefrontRepository;
     private final StorefrontPageRepository storefrontPageRepository;
     private final ProductRepository productRepository;
+    private final MerchantSubscriptionService merchantSubscriptionService;
     private final ObjectMapper objectMapper;
 
     @Transactional(readOnly = true)
@@ -48,6 +51,9 @@ public class PublicStorefrontService {
         String normalizedSlug = normalizeSlug(merchantSlug);
 
         MerchantEntity merchant = merchantRepository.findBySlugIgnoreCase(normalizedSlug).orElseThrow(this::storeUnavailable);
+        if (!merchantSubscriptionService.isStorefrontAccessAllowed(merchant.getId())) {
+            throw storeUnavailable();
+        }
 
         StorefrontEntity storefront = storefrontRepository.findByMerchantId(merchant.getId())
                         .filter(candidate -> candidate.getStatus() == StorefrontStatus.Published)
@@ -140,7 +146,18 @@ public class PublicStorefrontService {
                 ProductStatus.Active.name(),
                 stockQuantity,
                 stockQuantity > 0,
-                booleanProperty(product, "featured", false)
+                booleanProperty(product, "featured", false),
+                product.getProductType(),
+                product.getColors() == null ? List.of() : product.getColors().stream()
+                        .map(color -> new ProductColor(
+                                color.getName(),
+                                color.getHex(),
+                                color.getSku(),
+                                color.getImageUrls() == null ? List.of() : List.copyOf(color.getImageUrls()),
+                                color.getPrice(),
+                                color.getUnitCost(),
+                                color.getStockQuantity()
+                        )).toList()
         );
     }
 

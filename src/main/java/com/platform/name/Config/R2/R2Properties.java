@@ -10,7 +10,8 @@ public record R2Properties(
         String accessKeyId,
         String secretAccessKey,
         String bucketName,
-        String publicBaseUrl
+        String publicBaseUrl,
+        String privateBucketName
 ) {
 
     public R2Properties {
@@ -19,6 +20,7 @@ public record R2Properties(
         secretAccessKey = requireValue(secretAccessKey, "cloudflare.r2.secret-access-key");
         bucketName = requireValue(bucketName, "cloudflare.r2.bucket-name");
         publicBaseUrl = removeTrailingSlash(requireValue(publicBaseUrl, "cloudflare.r2.public-base-url"));
+        privateBucketName = privateBucketName == null ? "" : privateBucketName.trim();
     }
 
     public URI endpointUri() {
@@ -27,6 +29,10 @@ public record R2Properties(
 
     public String publicObjectUrl(String objectKey) {
         return publicBaseUrl + "/" + objectKey;
+    }
+
+    public String requirePrivateBucketName() {
+        return requireValue(privateBucketName, "cloudflare.r2.private-bucket-name");
     }
 
     private static String requireValue(String value, String propertyName) {

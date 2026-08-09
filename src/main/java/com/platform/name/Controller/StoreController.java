@@ -2,6 +2,7 @@ package com.platform.name.Controller;
 
 
 import com.platform.name.Buisness.Store.StorefrontAssetService;
+import com.platform.name.Buisness.Store.StorefrontCustomDomainService;
 import com.platform.name.Buisness.Store.StorefrontService;
 import com.platform.name.Domain.Store.Storefront;
 import com.platform.name.Domain.Store.StorefrontRR.*;
@@ -18,10 +19,10 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/v1/merchants/{merchantId}/storefront")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "http://localhost:5173")
 public class StoreController {
     private final StorefrontService storefrontService;
     private final StorefrontAssetService storefrontAssetService;
+    private final StorefrontCustomDomainService storefrontCustomDomainService;
 
     @PostMapping("/setup/start")
     public ResponseEntity<Storefront> startSetup(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId) {
@@ -118,6 +119,33 @@ public class StoreController {
     public ResponseEntity<List<StorefrontProductResponse>> getStorefrontProducts(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId) {
         return ResponseEntity.ok(storefrontService.getStorefrontProducts(merchantId, jwt.getSubject())
         );
+    }
+
+    @GetMapping("/domains")
+    public ResponseEntity<StorefrontCustomDomainOverviewResponse> getCustomDomains(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long merchantId
+    ) {
+        return ResponseEntity.ok(storefrontCustomDomainService.getOverview(merchantId, jwt.getSubject()));
+    }
+
+    @PostMapping("/domains")
+    public ResponseEntity<StorefrontCustomDomainResponse> requestCustomDomain(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long merchantId,
+            @RequestBody CreateStorefrontCustomDomainRequest request
+    ) {
+        return ResponseEntity.ok(storefrontCustomDomainService.requestDomain(merchantId, jwt.getSubject(), request.hostname()));
+    }
+
+    @DeleteMapping("/domains/{domainId}")
+    public ResponseEntity<Void> removeCustomDomain(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long merchantId,
+            @PathVariable Long domainId
+    ) {
+        storefrontCustomDomainService.removeDomain(merchantId, jwt.getSubject(), domainId);
+        return ResponseEntity.noContent().build();
     }
 
     public record UploadStorefrontImageResponse(

@@ -1077,12 +1077,10 @@ public class ErpNextClient {
                 throw remoteFailure(HttpStatus.SERVICE_UNAVAILABLE, "ERPNEXT_RATE_LIMITED", "ERPNext is temporarily rate limiting synchronization requests");
             }
             if (status < 200 || status >= 300) {
-                String detail = safeRemoteError(body);
                 throw remoteFailure(
                         HttpStatus.BAD_GATEWAY,
                         "ERPNEXT_REQUEST_FAILED",
-                        "ERPNext returned HTTP " + status + " for " + request.method() + " " + request.uri().getPath()
-                                + (detail == null ? "" : ": " + detail)
+                        "ERPNext could not complete the requested operation"
                 );
             }
 

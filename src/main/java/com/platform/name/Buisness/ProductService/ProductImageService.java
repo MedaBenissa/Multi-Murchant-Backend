@@ -2,6 +2,7 @@ package com.platform.name.Buisness.ProductService;
 
 import com.platform.name.Config.R2.R2Properties;
 import com.platform.name.Domain.Product.Product;
+import com.platform.name.Domain.Product.ProductType;
 import com.platform.name.Persistence.Entity.Product.ProductEntity;
 import com.platform.name.Persistence.Entity.Product.ProductRepository;
 
@@ -33,7 +34,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ProductImageService {
 
-    private static final int MAX_IMAGES = 10;
+    private static final int MAX_PHYSICAL_IMAGES = 10;
+    private static final int MAX_DIGITAL_IMAGES = 2;
     private static final long MAX_FILE_SIZE = 2L * 1024L * 1024L;
     private static final int REQUIRED_WIDTH = 1200;
     private static final int REQUIRED_HEIGHT = 1200;
@@ -61,11 +63,12 @@ public class ProductImageService {
             Integer width,
             Integer height
     ) {
-        Product product = productService.getProduct(merchantId, productId, authProviderId);
+        ProductEntity product = productService.requireManagedProductEntity(merchantId, productId, authProviderId);
         int existingImageCount = product.getImages() == null ? 0 : product.getImages().size();
+        int maximumImages = maximumImages(product.getProductType());
 
-        if (existingImageCount >= MAX_IMAGES) {
-            throw new IllegalArgumentException("A product can have at most 10 images");
+        if (existingImageCount >= maximumImages) {
+            throw new IllegalArgumentException("This product can have at most " + maximumImages + " images");
         }
 
         String normalizedContentType = normalizeContentType(contentType);
@@ -108,7 +111,7 @@ public class ProductImageService {
             String authProviderId,
             String objectKey
     ) {
-        productService.getProduct(merchantId, productId, authProviderId);
+        productService.requireManagedProductEntity(merchantId, productId, authProviderId);
 
         String normalizedObjectKey = validateAndNormalizeObjectKey(merchantId, productId, objectKey);
 
@@ -119,9 +122,10 @@ public class ProductImageService {
                 ? new ArrayList<>()
                 : new ArrayList<>(product.getImages());
 
-        if (currentImages.size() >= MAX_IMAGES) {
+        int maximumImages = maximumImages(product.getProductType());
+        if (currentImages.size() >= maximumImages) {
             deleteUploadedObject(normalizedObjectKey);
-            throw new IllegalArgumentException("A product can have at most 10 images");
+            throw new IllegalArgumentException("This product can have at most " + maximumImages + " images");
         }
 
         HeadObjectResponse uploadedObject = loadUploadedObject(normalizedObjectKey);
@@ -167,6 +171,51 @@ public class ProductImageService {
         );
     }
 
+    @Transactional
+    public List<String> deleteImage(
+            Long merchantId,
+            Long productId,
+            String authProviderId,
+            String imageUrl
+    ) {
+        productService.requireManagedProductEntity(merchantId, productId, authProviderId);
+
+        ProductEntity product = productRepository.findByIdAndMerchantId(productId, merchantId)
+                .orElseThrow(() -> new IllegalArgumentException("Product not found"));
+
+        String normalizedImageUrl = requireImageUrl(imageUrl);
+        String objectKey = objectKeyFromPublicUrl(merchantId, productId, normalizedImageUrl);
+
+        List<String> currentImages = product.getImages() == null
+                ? new ArrayList<>()
+                : new ArrayList<>(product.getImages());
+
+        if (!currentImages.contains(normalizedImageUrl)) {
+            throw new IllegalArgumentException("The image does not belong to this product");
+        }
+
+        boolean usedByColor = product.getColors() != null && product.getColors().stream()
+                .filter(color -> color.getImageUrls() != null)
+                .anyMatch(color -> color.getImageUrls().contains(normalizedImageUrl));
+
+        if (usedByColor) {
+            throw new IllegalStateException("Remove this image from the color options before deleting it");
+        }
+
+        deleteStoredObject(objectKey);
+
+        currentImages.remove(normalizedImageUrl);
+        product.setImages(currentImages);
+        productRepository.save(product);
+
+        return List.copyOf(currentImages);
+    }
+
+
+    private int maximumImages(ProductType productType) {
+        return productType == ProductType.Digital ? MAX_DIGITAL_IMAGES : MAX_PHYSICAL_IMAGES;
+    }
+
     private HeadObjectResponse loadUploadedObject(String objectKey) {
         try {
             HeadObjectRequest request = HeadObjectRequest.builder()
@@ -209,6 +258,41 @@ public class ProductImageService {
         } catch (S3Exception ignored) {
             // The invalid upload is rejected even if cleanup must be retried by storage lifecycle rules.
         }
+    }
+
+    private void deleteStoredObject(String objectKey) {
+        try {
+            DeleteObjectRequest request = DeleteObjectRequest.builder()
+                    .bucket(r2Properties.bucketName())
+                    .key(objectKey)
+                    .build();
+
+            r2S3Client.deleteObject(request);
+        } catch (S3Exception exception) {
+            throw new IllegalStateException("Could not delete the product image", exception);
+        }
+    }
+
+    private String requireImageUrl(String imageUrl) {
+        if (imageUrl == null || imageUrl.isBlank()) {
+            throw new IllegalArgumentException("Image URL is required");
+        }
+
+        return imageUrl.trim();
+    }
+
+    private String objectKeyFromPublicUrl(Long merchantId, Long productId, String imageUrl) {
+        String publicUrlPrefix = r2Properties.publicBaseUrl() + "/";
+
+        if (!imageUrl.startsWith(publicUrlPrefix)) {
+            throw new IllegalArgumentException("The image does not belong to this product");
+        }
+
+        return validateAndNormalizeObjectKey(
+                merchantId,
+                productId,
+                imageUrl.substring(publicUrlPrefix.length())
+        );
     }
 
     private String validateAndNormalizeObjectKey(Long merchantId, Long productId, String objectKey) {

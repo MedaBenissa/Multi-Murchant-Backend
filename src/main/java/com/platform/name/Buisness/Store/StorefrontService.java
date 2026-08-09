@@ -4,7 +4,9 @@ import com.platform.name.Buisness.Exceptions.Merchant.MerchantAccessDeniedExcept
 import com.platform.name.Buisness.Exceptions.Store.InvalidStorefrontRequestException;
 import com.platform.name.Buisness.Exceptions.Store.StorefrontNotFoundException;
 import com.platform.name.Buisness.Exceptions.User.UserNotFoundException;
+import com.platform.name.Buisness.Subscription.MerchantSubscriptionService;
 import com.platform.name.Domain.Merchant.MembershipStatus;
+import com.platform.name.Domain.Merchant.MerchantRole;
 import com.platform.name.Domain.Store.Storefront;
 import com.platform.name.Domain.Store.StorefrontLayoutPreset;
 import com.platform.name.Domain.Store.StorefrontPage;
@@ -16,6 +18,8 @@ import com.platform.name.Domain.Store.StorefrontRR.SaveStorefrontDraftRequest;
 import com.platform.name.Domain.Store.StorefrontRR.StorefrontEditorResponse;
 import com.platform.name.Domain.Store.StorefrontRR.StorefrontPreviewResponse;
 import com.platform.name.Domain.Store.StorefrontRR.StorefrontProductResponse;
+import com.platform.name.Domain.Integration.ErpNext.DarbAssabil.DarbAssabilConnectionStatus;
+import com.platform.name.Persistence.Entity.Integration.ErpNext.DarbAssabil.DarbAssabilConnectionRepository;
 import com.platform.name.Persistence.Entity.Merchant.Membership.MembershipRepository;
 import com.platform.name.Persistence.Entity.Store.StorefrontEntity;
 import com.platform.name.Persistence.Entity.Store.StorefrontRepository;
@@ -53,6 +57,8 @@ public class StorefrontService {
     private static final int MAX_THEME_SETTINGS_BYTES = 512_000;
 
     private final StorefrontRepository storefrontRepository;
+    private final MerchantSubscriptionService merchantSubscriptionService;
+    private final DarbAssabilConnectionRepository darbAssabilConnectionRepository;
     private final StorefrontPageRepository storefrontPageRepository;
     private final UserRepository userRepository;
     private final MembershipRepository membershipRepository;
@@ -68,7 +74,7 @@ public class StorefrontService {
             Long merchantId,
             String authProviderId
     ) {
-        validateMerchantAccess(merchantId, authProviderId);
+        requireStorefrontManager(merchantId, authProviderId);
 
         StorefrontEntity existing =
                 storefrontRepository
@@ -112,7 +118,7 @@ public class StorefrontService {
             StorefrontLayoutPreset layoutPreset,
             StorefrontThemePreset themePreset
     ) {
-        validateMerchantAccess(merchantId, authProviderId);
+        requireStorefrontManager(merchantId, authProviderId);
 
         StorefrontEntity storefront = findStorefront(merchantId);
 
@@ -166,7 +172,7 @@ public class StorefrontService {
             String authProviderId,
             SaveStorefrontDraftRequest request
     ) {
-        validateMerchantAccess(merchantId, authProviderId);
+        requireStorefrontManager(merchantId, authProviderId);
 
         StorefrontEntity storefront = findStorefront(merchantId);
 
@@ -238,7 +244,7 @@ public class StorefrontService {
             Long merchantId,
             String authProviderId
     ) {
-        validateMerchantAccess(merchantId, authProviderId);
+        requireStorefrontManager(merchantId, authProviderId);
 
         StorefrontEntity storefront = findStorefront(merchantId);
 
@@ -314,11 +320,15 @@ public class StorefrontService {
             Long merchantId,
             String authProviderId
     ) {
-        validateMerchantAccess(merchantId, authProviderId);
+        requireStorefrontManager(merchantId, authProviderId);
 
         StorefrontEntity storefront = findStorefront(merchantId);
 
         requireSetupReady(storefront);
+        if (!merchantSubscriptionService.isStorefrontAccessAllowed(merchantId)) {
+            throw new InvalidStorefrontRequestException("Renew the platform subscription before publishing the storefront");
+        }
+        requireConnectedDarbAssabil(merchantId);
 
         List<StorefrontPageEntity> pages =
                 storefrontPageRepository
@@ -387,7 +397,7 @@ public class StorefrontService {
             Long merchantId,
             String authProviderId
     ) {
-        validateMerchantAccess(merchantId, authProviderId);
+        requireStorefrontManager(merchantId, authProviderId);
 
         StorefrontEntity storefront = findStorefront(merchantId);
 
@@ -420,6 +430,21 @@ public class StorefrontService {
         );
     }
 
+    /**
+     * Delivery is mandatory for every published storefront until pickup is
+     * introduced. This is invoked only by the authenticated Darb Assabil
+     * disconnect workflow, which runs both changes in one transaction.
+     */
+    @Transactional
+    public void unpublishAfterDarbAssabilDisconnect(Long merchantId) {
+        storefrontRepository.findByMerchantId(merchantId)
+                .filter(storefront -> storefront.getStatus() == StorefrontStatus.Published)
+                .ifPresent(storefront -> {
+                    storefront.setStatus(StorefrontStatus.Unpublished);
+                    storefrontRepository.save(storefront);
+                });
+    }
+
     @Transactional(readOnly = true)
     public StorefrontEditorResponse getEditor(
             Long merchantId,
@@ -440,7 +465,7 @@ public class StorefrontService {
             String authProviderId,
             SaveStorefrontDraftRequest request
     ) {
-        validateMerchantAccess(merchantId, authProviderId);
+        requireStorefrontManager(merchantId, authProviderId);
 
         StorefrontEntity storefront = findStorefront(merchantId);
 
@@ -693,6 +718,19 @@ public class StorefrontService {
         }
     }
 
+    private void requireConnectedDarbAssabil(Long merchantId) {
+        boolean connected = darbAssabilConnectionRepository
+                .findByMerchantIdForUpdate(merchantId)
+                .map(connection -> connection.getStatus() == DarbAssabilConnectionStatus.Connected)
+                .orElse(false);
+
+        if (!connected) {
+            throw new InvalidStorefrontRequestException(
+                    "Connect and verify Darb Assabil before publishing the storefront"
+            );
+        }
+    }
+
     private Map<String, Object> deepCopy(
             Map<String, Object> source
     ) {
@@ -736,6 +774,20 @@ public class StorefrontService {
             throw new MerchantAccessDeniedException(
                     "You do not have access to this merchant"
             );
+        }
+    }
+
+    private void requireStorefrontManager(
+            Long merchantId,
+            String authProviderId
+    ) {
+        UserEntity user = userRepository.findByAuthProviderId(authProviderId)
+                .orElseThrow(() -> new UserNotFoundException("User not found"));
+        var membership = membershipRepository.findByUserIdAndMerchantIdAndStatus(
+                user.getId(), merchantId, MembershipStatus.Active
+        ).orElseThrow(() -> new MerchantAccessDeniedException("You do not have access to this merchant"));
+        if (membership.getRole() == MerchantRole.Employee) {
+            throw new MerchantAccessDeniedException("You are not allowed to manage the storefront");
         }
     }
 

@@ -11,6 +11,7 @@ import com.platform.name.Persistence.Entity.Integration.ErpNext.ErpNextProductMa
 import com.platform.name.Persistence.Entity.Order.OrderEntity;
 import com.platform.name.Domain.Order.OrderStatus;
 import com.platform.name.Domain.Order.PaymentStatus;
+import com.platform.name.Domain.Product.ProductType;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +41,10 @@ public class ErpNextOrderSyncQueue {
 
     @Transactional
     public void enqueueCreate(OrderEntity order) {
+        if (order.getItems().stream().anyMatch(item -> item.getProductType() == ProductType.Digital)) {
+            return;
+        }
+
         ErpNextConnectionEntity connection = connectionRepository.findByMerchantId(order.getMerchantId())
                 .filter(item -> item.getStatus() == ErpNextConnectionStatus.Connected)
                 .orElse(null);

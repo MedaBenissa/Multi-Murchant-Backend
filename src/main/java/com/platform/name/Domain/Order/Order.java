@@ -28,18 +28,28 @@ public class Order {
     private String destinationCity;
     private String destinationArea;
     private String destinationAddress;
+    private String destinationGoogleMapsUrl;
     private BigDecimal destinationLatitude;
     private BigDecimal destinationLongitude;
     private String notes;
     private OrderStatus orderStatus;
+    private PaymentMethod paymentMethod;
     private PaymentStatus paymentStatus;
     private BigDecimal subtotal;
     private BigDecimal providerShippingAmount;
     private BigDecimal shippingAmount;
     private BigDecimal totalAmount;
+    private BigDecimal amountDueNow;
+    private BigDecimal cashDueOnDelivery;
     private List<OrderItem> items;
     private OrderShipment darbAssabilShipment;
     private Instant createdAt;
     private Instant updatedAt;
     private Instant paidAt;
+    private boolean paymentProofAvailable;
+    private String paymentProofFileName;
+    private String paymentProofContentType;
+    private Long paymentProofFileSize;
+    private Instant paymentProofUploadedAt;
+    private Instant paymentProofReviewedAt;
 }

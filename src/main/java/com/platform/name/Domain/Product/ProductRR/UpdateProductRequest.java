@@ -1,7 +1,10 @@
 package com.platform.name.Domain.Product.ProductRR;
 
 
+import com.platform.name.Domain.Product.DigitalDeliveryType;
 import com.platform.name.Domain.Product.ProductStatus;
+import com.platform.name.Domain.Product.ProductType;
+import com.platform.name.Domain.Product.ProductColor;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -18,6 +21,10 @@ public class UpdateProductRequest {
     private BigDecimal price;
     private BigDecimal unitCost;
     private Integer stockQuantity;
+    private ProductType productType;
+    private DigitalDeliveryType digitalDeliveryType;
+    private String digitalInstructions;
+    private List<String> digitalCodes;
     private BigDecimal widthCM;
     private BigDecimal heightCM;
     private BigDecimal lengthCM;
@@ -27,5 +34,5 @@ public class UpdateProductRequest {
     private ProductStatus productStatus;
     private List<String> images;
     private Boolean featured;
+    private List<ProductColor> colors;
 }
-

@@ -12,6 +12,7 @@ import com.platform.name.Domain.Integration.ErpNext.DarbAssabil.RR.DarbAssabilSh
 import com.platform.name.Domain.Integration.ErpNext.DarbAssabil.RR.DarbAssabilShippingQuoteResponse;
 import com.platform.name.Domain.Order.OrderPublicRR.PublicCreateOrderRequest;
 import com.platform.name.Domain.Product.ProductStatus;
+import com.platform.name.Domain.Product.ProductType;
 import com.platform.name.Domain.Store.StorefrontStatus;
 import com.platform.name.Persistence.Entity.Integration.ErpNext.DarbAssabil.DarbAssabilConnectionEntity;
 import com.platform.name.Persistence.Entity.Integration.ErpNext.DarbAssabil.DarbAssabilSettingsEntity;
@@ -109,11 +110,6 @@ public class DarbAssabilCheckoutService {
     ) {
         MerchantEntity merchant = resolvePublishedMerchant(merchantSlug);
         ActiveConfiguration configuration = requireActiveConfiguration(merchant.getId());
-        QuoteDestination destination = validateQuoteDestination(
-                merchant.getId(),
-                configuration,
-                request
-        );
         Map<Long, Integer> requestedQuantities = validateAndCombineQuoteItems(request == null ? null : request.items());
 
         List<ProductEntity> products = productRepository.findAllByMerchantIdAndIdIn(
@@ -122,12 +118,37 @@ public class DarbAssabilCheckoutService {
         );
         validateQuoteProducts(requestedQuantities, products);
 
+        Map<Long, ProductEntity> productsById = products.stream()
+                .collect(Collectors.toMap(ProductEntity::getId, Function.identity()));
+        Map<Long, Integer> physicalQuantities = requestedQuantities.entrySet().stream()
+                .filter(entry -> productsById.get(entry.getKey()).getProductType() != ProductType.Digital)
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (a, b) -> a, LinkedHashMap::new));
+        List<ProductEntity> physicalProducts = products.stream()
+                .filter(product -> product.getProductType() != ProductType.Digital)
+                .toList();
+
+        if (physicalQuantities.isEmpty()) {
+            return new DarbAssabilShippingQuoteResponse(
+                    null,
+                    ZERO_MONEY,
+                    ZERO_MONEY,
+                    merchantCurrency(merchant),
+                    "Receiver",
+                    Instant.now()
+            );
+        }
+
+        QuoteDestination destination = validateQuoteDestination(
+                merchant.getId(),
+                configuration,
+                request
+        );
         return calculateQuote(
                 merchant,
                 configuration,
                 destination,
-                requestedQuantities,
-                products
+                physicalQuantities,
+                physicalProducts
         );
     }
 
@@ -199,6 +220,9 @@ public class DarbAssabilCheckoutService {
         String requestedCity = required(request.destinationCity(), 100, "Delivery city is required");
         String requestedArea = required(request.destinationArea(), 100, "Delivery area is required");
         String address = optional(request.destinationAddress(), 500, "Delivery address");
+        GoogleMapsLocationParser.Location mapsLocation = GoogleMapsLocationParser.parse(
+                request.destinationGoogleMapsUrl()
+        );
 
         BranchMatch match = findDestination(
                 catalogService.checkoutBranches(merchantId),
@@ -224,8 +248,9 @@ public class DarbAssabilCheckoutService {
                 match.branch().city(),
                 match.area().area(),
                 address,
-                match.area().latitude(),
-                match.area().longitude(),
+                mapsLocation.latitude() == null ? match.area().latitude() : mapsLocation.latitude(),
+                mapsLocation.longitude() == null ? match.area().longitude() : mapsLocation.longitude(),
+                mapsLocation.url(),
                 phone
         );
     }
@@ -242,7 +267,9 @@ public class DarbAssabilCheckoutService {
                 settings.getDefaultServiceId(),
                 "A default Darb Assabil delivery service must be selected before delivery prices can be calculated"
         );
-        String paymentBy = normalizePaymentBy(String.valueOf(settings.getDefaultPaymentBy()));
+        // Delivery is always collected from the receiver. Product collection is
+        // controlled separately on the final shipment payload.
+        String paymentBy = "Receiver";
         String currency = merchantCurrency(merchant);
 
         Map<Long, ProductEntity> productsById = products.stream()
@@ -298,11 +325,10 @@ public class DarbAssabilCheckoutService {
             );
         } catch (DarbAssabilIntegrationException exception) {
             log.warn(
-                    "Darb Assabil quote failed for merchant {} using service {}: code={}, reason={}",
+                    "Darb Assabil quote failed for merchant {} using service {}: code={}",
                     merchant.getId(),
                     serviceId,
-                    exception.getErrorCode(),
-                    exception.getReason()
+                    exception.getErrorCode()
             );
 
             /*
@@ -370,9 +396,7 @@ public class DarbAssabilCheckoutService {
         }
 
         shippingAmount = shippingAmount.setScale(2, RoundingMode.HALF_UP);
-        BigDecimal customerShippingAmount = "Receiver".equalsIgnoreCase(paymentBy)
-                ? shippingAmount
-                : ZERO_MONEY;
+        BigDecimal customerShippingAmount = shippingAmount;
 
         return new DarbAssabilShippingQuoteResponse(
                 serviceId,
@@ -981,6 +1005,7 @@ public class DarbAssabilCheckoutService {
             String address,
             BigDecimal latitude,
             BigDecimal longitude,
+            String googleMapsUrl,
             String receiverPhone
     ) {
     }

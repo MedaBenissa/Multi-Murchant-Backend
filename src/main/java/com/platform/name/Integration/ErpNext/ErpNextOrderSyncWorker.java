@@ -116,7 +116,9 @@ public class ErpNextOrderSyncWorker {
             );
             List<ErpNextSalesOrderItem> items = order.getItems().stream()
                     .map(item -> new ErpNextSalesOrderItem(
-                            productMappings.get(item.getProductId()).getRemoteItemCode(),
+                            item.getColorSku() == null || item.getColorSku().isBlank()
+                                    ? productMappings.get(item.getProductId()).getRemoteItemCode()
+                                    : item.getColorSku(),
                             item.getQuantity(),
                             item.getUnitPrice()
                     ))
@@ -276,7 +278,6 @@ public class ErpNextOrderSyncWorker {
     }
 
     private String safeMessage(RuntimeException exception) {
-        String value = exception.getMessage();
-        return value == null || value.isBlank() ? "ERPNext order synchronization failed" : value;
+        return "ERPNext order synchronization failed";
     }
 }

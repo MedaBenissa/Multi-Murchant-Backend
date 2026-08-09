@@ -73,6 +73,23 @@ public class ErpNextProductImportStore {
             boolean locallyEdited = !currentPlatformHash.equals(mapping.getPlatformSnapshotHash());
             boolean remoteChanged = !currentRemoteHash.equals(mapping.getRemoteSnapshotHash());
 
+            if (product.getColors() != null && !product.getColors().isEmpty()) {
+                /*
+                 * ERPNext currently maps one platform product to one ERP item. It has no
+                 * per-color item/SKU mapping, so applying a single remote quantity would
+                 * silently corrupt the local color-level inventory.
+                 */
+                mapping.setSyncStatus(ErpNextProductSyncStatus.Conflict);
+                mapping.setConflictReason("Color variants manage inventory in the platform; configure per-color ERP mappings before syncing this product");
+                mapping.setLastRemoteModified(remote.modifiedAt());
+                mapping.setLastSyncedAt(syncedAt);
+                mapping.setRemoteSnapshotHash(currentRemoteHash);
+                mapping.setPlatformSnapshotHash(currentPlatformHash);
+                mappingRepository.save(mapping);
+                conflicts++;
+                continue;
+            }
+
             product.setStockQuantity(remote.availableQuantity());
             product.setUnitCost(optionalCost(remote.lastPurchaseRate()));
             if (locallyEdited && remoteChanged) {

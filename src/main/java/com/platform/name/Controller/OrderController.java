@@ -2,17 +2,20 @@ package com.platform.name.Controller;
 
 
 import com.platform.name.Buisness.Order.OrderService;
+import com.platform.name.Buisness.Payment.OrderPaymentService;
 import com.platform.name.Integration.ErpNext.DarbAssabil.DarbAssabilShipmentService;
 import com.platform.name.Domain.Order.Order;
-import com.platform.name.Domain.Order.OrderPublicRR.PublicCreateOrderRequest;
-import com.platform.name.Domain.Order.OrderPublicRR.PublicOrderResponse;
-import com.platform.name.Domain.Order.OrderRR.CreateOrderRequest;
 import com.platform.name.Domain.Order.OrderRR.UpdateOrderStatusRequest;
 import com.platform.name.Domain.Order.OrderRR.UpdatePaymentStatusRequest;
 import com.platform.name.Domain.Product.ProductRR.PaginationResponse;
+import com.platform.name.Integration.ErpNext.EzonePay.EzonePayPaymentService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -21,10 +24,11 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/merchants/{merchantId}/orders")
 @RequiredArgsConstructor
-@CrossOrigin(origins = "http://localhost:5173")
 public class OrderController {
     private final OrderService orderService;
     private final DarbAssabilShipmentService darbAssabilShipmentService;
+    private final OrderPaymentService orderPaymentService;
+    private final EzonePayPaymentService ezonePayPaymentService;
 
     @GetMapping
     public ResponseEntity<PaginationResponse<Order>> getOrders(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId, @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "10") int size) {
@@ -58,6 +62,8 @@ public class OrderController {
             @PathVariable Long merchantId,
             @PathVariable Long orderId
     ) {
+        ezonePayPaymentService.cancelRemotePaymentLinkForOrder(merchantId, orderId);
+
         darbAssabilShipmentService
                 .cancelRemoteForOrderIfPresent(
                         merchantId,
@@ -81,6 +87,46 @@ public class OrderController {
         return ResponseEntity.ok(
                 updatedOrder
         );
+    }
+
+    @GetMapping("/{orderId}/payment-proof")
+    public ResponseEntity<byte[]> getPaymentProof(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long merchantId,
+            @PathVariable Long orderId
+    ) {
+        OrderPaymentService.PaymentProofFile proof = orderPaymentService.getPaymentProof(
+                merchantId, orderId, jwt.getSubject()
+        );
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.parseMediaType(proof.contentType()));
+        headers.setContentLength(proof.fileSize());
+        headers.setContentDisposition(ContentDisposition.inline().filename(proof.fileName()).build());
+        headers.setCacheControl(CacheControl.noStore().getHeaderValue());
+        headers.set("X-Content-Type-Options", "nosniff");
+        return new ResponseEntity<>(proof.bytes(), headers, HttpStatus.OK);
+    }
+
+    @PostMapping("/{orderId}/payment/approve")
+    public ResponseEntity<Order> approveBankTransfer(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long merchantId,
+            @PathVariable Long orderId
+    ) {
+        return ResponseEntity.ok(orderPaymentService.approveBankTransfer(
+                merchantId, orderId, jwt.getSubject()
+        ));
+    }
+
+    @PostMapping("/{orderId}/payment/reject")
+    public ResponseEntity<Order> rejectBankTransfer(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long merchantId,
+            @PathVariable Long orderId
+    ) {
+        return ResponseEntity.ok(orderPaymentService.rejectBankTransfer(
+                merchantId, orderId, jwt.getSubject()
+        ));
     }
 
     @PatchMapping("/{orderId}/payment-status")

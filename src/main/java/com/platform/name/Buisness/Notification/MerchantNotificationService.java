@@ -228,6 +228,16 @@ public class MerchantNotificationService {
     }
 
     @Transactional
+    public void paymentProofSubmitted(OrderEntity order) {
+        create(
+                order,
+                MerchantNotificationType.PAYMENT_PROOF_SUBMITTED,
+                "order:" + order.getId() + ":payment-proof:submitted",
+                null
+        );
+    }
+
+    @Transactional
     public void paymentStatusChanged(
             OrderEntity order,
             PaymentStatus status
@@ -236,7 +246,7 @@ public class MerchantNotificationService {
             case Paid -> MerchantNotificationType.PAYMENT_PAID;
             case Failed -> MerchantNotificationType.PAYMENT_FAILED;
             case Refunded -> MerchantNotificationType.PAYMENT_REFUNDED;
-            case Pending, Cancelled -> null;
+            case Pending, AwaitingReview, Cancelled -> null;
         };
 
         if (type == null) {

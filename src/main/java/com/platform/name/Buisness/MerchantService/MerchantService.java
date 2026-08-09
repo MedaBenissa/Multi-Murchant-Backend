@@ -4,6 +4,7 @@ package com.platform.name.Buisness.MerchantService;
 import com.platform.name.Buisness.Exceptions.Merchant.MerchantAccessDeniedException;
 import com.platform.name.Buisness.Exceptions.Merchant.MerchantNotFoundException;
 import com.platform.name.Buisness.Exceptions.User.UserNotFoundException;
+import com.platform.name.Buisness.Subscription.MerchantSubscriptionService;
 import com.platform.name.Domain.Merchant.MembershipStatus;
 import com.platform.name.Domain.Merchant.Merchant;
 import com.platform.name.Domain.Merchant.MerchantRR.CreateMerchantRequest;
@@ -24,32 +25,36 @@ import java.text.Normalizer;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 @Service
 @RequiredArgsConstructor
 public class MerchantService {
+    private static final Pattern EMAIL_PATTERN = Pattern.compile("^[^@\\s]{1,64}@[^@\\s]{1,190}$");
     private final MerchantRepository merchantRepository;
     private final MembershipRepository membershipRepository;
     private final UserRepository userRepository;
+    private final MerchantSubscriptionService merchantSubscriptionService;
 
     @Transactional
     public Merchant createMerchant(CreateMerchantRequest request, String authProviderId) {
         UserEntity userEntityOptional = userRepository.findByAuthProviderId(authProviderId).orElseThrow(() ->
                 new UserNotFoundException("User not found"));
 
-        String normalizedName = requireValue(request.getName(), "Name is required");
+        if (request == null) throw new IllegalArgumentException("Merchant details are required");
+        String normalizedName = requireText(request.getName(), "Name is required", 160);
 
         String normalizedSlug = generateUniqueSlug(normalizedName);
 
         MerchantEntity merchant = MerchantEntity.builder()
                 .name(normalizedName)
                 .slug(normalizedSlug)
-                .description(requireValue(request.getDescription(), "Description is required"))
+                .description(requireText(request.getDescription(), "Description is required", 255))
                 .category(requireValue(request.getCategory(), "Category is required"))
-                .country(request.getCountry())
-                .currencyCode(request.getCurrencyCode())
-                .contactEmail(request.getContactEmail())
-                .contactPhone(request.getContactPhone())
+                .country(requireText(request.getCountry(), "Country is required", 100))
+                .currencyCode(normalizeCurrency(request.getCurrencyCode()))
+                .contactEmail(normalizeEmail(request.getContactEmail()))
+                .contactPhone(requireText(request.getContactPhone(), "Contact phone is required", 40))
                 .status(MerchantStatus.Active)
                 .build();
 
@@ -63,15 +68,17 @@ public class MerchantService {
                 .build();
 
         membershipRepository.save(ownerMembership);
+        merchantSubscriptionService.startTrial(savedMerchant.getId());
 
         return MerchantConverter.convertToMerchant(savedMerchant);
     }
 
     @Transactional
     public Merchant getMerchant(Long merchantId, String authProviderId) {
-        Optional<UserEntity> userEntity = userRepository.findByAuthProviderId(authProviderId);
+        UserEntity userEntity = userRepository.findByAuthProviderId(authProviderId)
+                .orElseThrow(() -> new UserNotFoundException("User not found"));
 
-        findActiveMembership(userEntity.get().getId(), merchantId);
+        findActiveMembership(userEntity.getId(), merchantId);
 
         Optional<MerchantEntity> merchantEntity = merchantRepository.findById(merchantId);
 
@@ -79,7 +86,9 @@ public class MerchantService {
             throw new MerchantNotFoundException("Merchant not found");
         }
 
-        return MerchantConverter.convertToMerchant(merchantEntity.get());
+        return MerchantConverter.convertToMerchant(merchantEntity.orElseThrow(
+                () -> new MerchantNotFoundException("Merchant not found")
+        ));
     }
 
     @Transactional
@@ -96,11 +105,16 @@ public class MerchantService {
             throw new MerchantAccessDeniedException("You are not allowed to update this action");
         }
 
+        if (request == null) throw new IllegalArgumentException("Merchant details are required");
         Optional<MerchantEntity> merchantEntity = merchantRepository.findById(merchantId);
 
-        updateMerchantFields(merchantEntity.get(), request);
+        updateMerchantFields(merchantEntity.orElseThrow(
+                () -> new MerchantNotFoundException("Merchant not found")
+        ), request);
 
-        return MerchantConverter.convertToMerchant(merchantEntity.get());
+        return MerchantConverter.convertToMerchant(merchantEntity.orElseThrow(
+                () -> new MerchantNotFoundException("Merchant not found")
+        ));
     }
 
     @Transactional
@@ -126,6 +140,25 @@ public class MerchantService {
         }
 
         return value;
+    }
+
+    private String requireText(String value, String errorMessage, int maximumLength) {
+        if (value == null) throw new IllegalArgumentException(errorMessage);
+        String normalized = value.trim();
+        if (normalized.isEmpty() || normalized.length() > maximumLength) throw new IllegalArgumentException(errorMessage);
+        return normalized;
+    }
+
+    private String normalizeCurrency(String value) {
+        String normalized = requireText(value, "Currency is required", 3).toUpperCase(Locale.ROOT);
+        if (!normalized.matches("[A-Z]{3}")) throw new IllegalArgumentException("Currency must be a three-letter code");
+        return normalized;
+    }
+
+    private String normalizeEmail(String value) {
+        String normalized = requireText(value, "Contact email is required", 254).toLowerCase(Locale.ROOT);
+        if (!EMAIL_PATTERN.matcher(normalized).matches()) throw new IllegalArgumentException("Enter a valid contact email");
+        return normalized;
     }
 
     private MembershipEntity findActiveMembership(
@@ -193,15 +226,15 @@ public class MerchantService {
             UpdateMerchantRequest request
     ) {
         if (request.getDescription() != null) {
-            merchant.setDescription(request.getDescription());
+            merchant.setDescription(requireText(request.getDescription(), "Description is invalid", 255));
         }
 
         if (request.getContactEmail() != null) {
-            merchant.setContactEmail(request.getContactEmail());
+            merchant.setContactEmail(normalizeEmail(request.getContactEmail()));
         }
 
         if (request.getContactPhone() != null) {
-            merchant.setContactPhone(request.getContactPhone());
+            merchant.setContactPhone(requireText(request.getContactPhone(), "Contact phone is invalid", 40));
         }
     }
 }

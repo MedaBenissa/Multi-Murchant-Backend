@@ -7,6 +7,7 @@ import com.platform.name.Buisness.Exceptions.User.UserNotFoundException;
 import com.platform.name.Buisness.ProductService.ProductImageDimensionsReader;
 import com.platform.name.Config.R2.R2Properties;
 import com.platform.name.Domain.Merchant.MembershipStatus;
+import com.platform.name.Domain.Merchant.MerchantRole;
 import com.platform.name.Domain.Store.StorefrontSetupStatus;
 import com.platform.name.Persistence.Entity.Merchant.Membership.MembershipRepository;
 import com.platform.name.Persistence.Entity.Store.StorefrontEntity;
@@ -216,18 +217,17 @@ public class StorefrontAssetService {
                         new UserNotFoundException("User not found")
                 );
 
-        boolean hasAccess =
-                membershipRepository
-                        .existsByUserIdAndMerchantIdAndStatus(
-                                user.getId(),
-                                merchantId,
-                                MembershipStatus.Active
-                        );
+        var membership = membershipRepository.findByUserIdAndMerchantIdAndStatus(
+                user.getId(), merchantId, MembershipStatus.Active
+        ).orElse(null);
 
-        if (!hasAccess) {
+        if (membership == null) {
             throw new MerchantAccessDeniedException(
                     "You do not have access to this merchant"
             );
+        }
+        if (membership.getRole() == MerchantRole.Employee) {
+            throw new MerchantAccessDeniedException("You are not allowed to manage storefront assets");
         }
     }
 

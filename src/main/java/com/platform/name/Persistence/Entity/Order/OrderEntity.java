@@ -1,7 +1,7 @@
 package com.platform.name.Persistence.Entity.Order;
 
-
 import com.platform.name.Domain.Order.OrderStatus;
+import com.platform.name.Domain.Order.PaymentMethod;
 import com.platform.name.Domain.Order.PaymentStatus;
 import com.platform.name.Persistence.Entity.Integration.ErpNext.DarbAssabil.DarbAssabilShipmentEntity;
 import jakarta.persistence.*;
@@ -71,6 +71,9 @@ public class OrderEntity {
     @Column(name = "destination_address", length = 500)
     private String destinationAddress;
 
+    @Column(name = "destination_google_maps_url", length = 2048)
+    private String destinationGoogleMapsUrl;
+
     @Column(name = "destination_latitude", precision = 10, scale = 7)
     private BigDecimal destinationLatitude;
 
@@ -84,6 +87,11 @@ public class OrderEntity {
     @Column(name = "order_status", nullable = false)
     @Builder.Default
     private OrderStatus orderStatus = OrderStatus.Pending;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payment_method", nullable = false, length = 30)
+    @Builder.Default
+    private PaymentMethod paymentMethod = PaymentMethod.Cash;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "payment_status", nullable = false)
@@ -104,6 +112,14 @@ public class OrderEntity {
     @Column(name = "total_amount", nullable = false)
     private BigDecimal totalAmount;
 
+    /** Amount paid before delivery through bank transfer or Ezone Pay. */
+    @Column(name = "amount_due_now", nullable = false)
+    private BigDecimal amountDueNow;
+
+    /** Amount that the delivery courier must collect in cash. */
+    @Column(name = "cash_due_on_delivery", nullable = false)
+    private BigDecimal cashDueOnDelivery;
+
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<OrderItemEntity> items = new ArrayList<>();
@@ -120,6 +136,43 @@ public class OrderEntity {
     @Column(name = "paid_at")
     private Instant paidAt;
 
+    @Column(name = "public_access_token_hash", length = 64, unique = true)
+    private String publicAccessTokenHash;
+
+    @Column(name = "public_access_token_expires_at")
+    private Instant publicAccessTokenExpiresAt;
+
+    /** Client-supplied idempotency key for a public checkout attempt. */
+    @Column(name = "checkout_idempotency_key", length = 80)
+    private String checkoutIdempotencyKey;
+
+    @Column(name = "checkout_request_fingerprint", length = 64)
+    private String checkoutRequestFingerprint;
+
+    @Column(name = "digital_delivery_access_token_hash", length = 64, unique = true)
+    private String digitalDeliveryAccessTokenHash;
+
+    @Column(name = "digital_delivery_access_token_expires_at")
+    private Instant digitalDeliveryAccessTokenExpiresAt;
+
+    @Transient
+    private boolean paymentProofAvailable;
+
+    @Transient
+    private String paymentProofFileName;
+
+    @Transient
+    private String paymentProofContentType;
+
+    @Transient
+    private Long paymentProofFileSize;
+
+    @Transient
+    private Instant paymentProofUploadedAt;
+
+    @Transient
+    private Instant paymentProofReviewedAt;
+
     public void addItem(OrderItemEntity item) {
         items.add(item);
         item.setOrder(this);
@@ -129,11 +182,14 @@ public class OrderEntity {
     protected void beforeInsert() {
         Instant now = Instant.now();
         if (orderStatus == null) orderStatus = OrderStatus.Pending;
+        if (paymentMethod == null) paymentMethod = PaymentMethod.Cash;
         if (paymentStatus == null) paymentStatus = PaymentStatus.Pending;
         if (subtotal == null) subtotal = BigDecimal.ZERO;
         if (providerShippingAmount == null) providerShippingAmount = BigDecimal.ZERO;
         if (shippingAmount == null) shippingAmount = BigDecimal.ZERO;
         if (totalAmount == null) totalAmount = BigDecimal.ZERO;
+        if (amountDueNow == null) amountDueNow = BigDecimal.ZERO;
+        if (cashDueOnDelivery == null) cashDueOnDelivery = BigDecimal.ZERO;
         if (items == null) items = new ArrayList<>();
         createdAt = now;
         updatedAt = now;

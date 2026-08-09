@@ -2,6 +2,8 @@ package com.platform.name.Buisness.UserService;
 
 import com.platform.name.Buisness.Exceptions.User.UserNotFoundException;
 import com.platform.name.Domain.User;
+import com.platform.name.Domain.UserRole;
+import com.platform.name.Config.Subscription.PlatformSubscriptionProperties;
 import com.platform.name.Domain.UserRR.CreateUserRequest;
 import com.platform.name.Domain.UserRR.CreateUserResponse;
 import com.platform.name.Domain.UserRR.GetUsersResponse;
@@ -20,6 +22,7 @@ import java.util.List;
 public class UserService {
 
     private final UserRepository userRepository;
+    private final PlatformSubscriptionProperties subscriptionProperties;
 
     @Transactional
     public CreateUserResponse createUser(
@@ -35,10 +38,15 @@ public class UserService {
                             .firstName(normalize(request.getFirstName()))
                             .lastName(normalize(request.getLastName()))
                             .phoneNumber(normalize(request.getPhoneNumber()))
+                            .role(isBootstrapPlatformAdmin(authProviderId) ? UserRole.PlatformAdmin : UserRole.User)
                             .build();
 
                     return userRepository.save(newUser);
                 });
+
+        if (isBootstrapPlatformAdmin(authProviderId) && user.getRole() != UserRole.PlatformAdmin) {
+            user.setRole(UserRole.PlatformAdmin);
+        }
 
         return CreateUserResponse.builder()
                 .id(user.getId())
@@ -140,5 +148,13 @@ public class UserService {
         String normalized = value.trim();
 
         return normalized.isEmpty() ? null : normalized;
+    }
+
+    private boolean isBootstrapPlatformAdmin(String subject) {
+        if (subject == null || subject.isBlank()) return false;
+        String configured = subscriptionProperties.getAdminBootstrapClerkSubjects();
+        if (configured == null || configured.isBlank()) return false;
+        return java.util.Arrays.stream(configured.split(","))
+                .map(String::trim).anyMatch(subject::equals);
     }
 }

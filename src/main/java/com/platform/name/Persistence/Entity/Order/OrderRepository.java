@@ -34,6 +34,14 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
             @Param("merchantId") Long merchantId
     );
 
+    Optional<OrderEntity> findByMerchantIdAndCheckoutIdempotencyKey(
+            Long merchantId,
+            String checkoutIdempotencyKey
+    );
+
+    @Query(value = "SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(:lockKey, 0))", nativeQuery = true)
+    Integer acquirePublicCheckoutIdempotencyLock(@Param("lockKey") String lockKey);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
         SELECT o
@@ -45,6 +53,20 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
             @Param("orderId") Long orderId,
             @Param("merchantId") Long merchantId
     );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from OrderEntity o where o.id = :orderId")
+    Optional<OrderEntity> findByIdForUpdate(@Param("orderId") Long orderId);
+
+    @Query("""
+        select o.id from OrderEntity o
+        where o.paymentMethod = com.platform.name.Domain.Order.PaymentMethod.BankTransfer
+          and o.paymentStatus = com.platform.name.Domain.Order.PaymentStatus.AwaitingReview
+          and o.orderStatus <> com.platform.name.Domain.Order.OrderStatus.Cancelled
+          and o.createdAt < :cutoff
+        order by o.createdAt asc
+    """)
+    List<Long> findUnpaidBankTransferIdsBefore(@Param("cutoff") Instant cutoff, Pageable pageable);
 
     @Query(
             value = """

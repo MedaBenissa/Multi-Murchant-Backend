@@ -11,6 +11,11 @@ import java.util.Optional;
 public interface DarbAssabilShipmentRepository extends JpaRepository<DarbAssabilShipmentEntity, Long> {
     Optional<DarbAssabilShipmentEntity> findByOrder_Id(Long orderId);
 
+    List<DarbAssabilShipmentEntity> findTop20ByStatusAndAttemptCountLessThanOrderByUpdatedAtAsc(
+            DarbAssabilShipmentCreationStatus status,
+            Integer maximumAttempts
+    );
+
     long countByMerchantIdAndStatus(
             Long merchantId,
             DarbAssabilShipmentCreationStatus status
