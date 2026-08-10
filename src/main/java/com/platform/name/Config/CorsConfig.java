@@ -45,6 +45,7 @@ public class CorsConfig {
                 "Authorization",
                 "Content-Type",
                 "Accept",
+                "Idempotency-Key",
                 "X-Requested-With",
                 "X-Order-Access-Token",
                 "X-Digital-Delivery-Token",
