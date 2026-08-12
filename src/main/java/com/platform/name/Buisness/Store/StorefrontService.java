@@ -20,6 +20,8 @@ import com.platform.name.Domain.Store.StorefrontRR.StorefrontPreviewResponse;
 import com.platform.name.Domain.Store.StorefrontRR.StorefrontProductResponse;
 import com.platform.name.Domain.Integration.ErpNext.DarbAssabil.DarbAssabilConnectionStatus;
 import com.platform.name.Persistence.Entity.Integration.ErpNext.DarbAssabil.DarbAssabilConnectionRepository;
+import com.platform.name.Persistence.Entity.Integration.ErpNext.DarbAssabil.DarbAssabilSettingsEntity;
+import com.platform.name.Persistence.Entity.Integration.ErpNext.DarbAssabil.DarbAssabilSettingsRepository;
 import com.platform.name.Persistence.Entity.Merchant.Membership.MembershipRepository;
 import com.platform.name.Persistence.Entity.Store.StorefrontEntity;
 import com.platform.name.Persistence.Entity.Store.StorefrontRepository;
@@ -59,6 +61,7 @@ public class StorefrontService {
     private final StorefrontRepository storefrontRepository;
     private final MerchantSubscriptionService merchantSubscriptionService;
     private final DarbAssabilConnectionRepository darbAssabilConnectionRepository;
+    private final DarbAssabilSettingsRepository darbAssabilSettingsRepository;
     private final StorefrontPageRepository storefrontPageRepository;
     private final UserRepository userRepository;
     private final MembershipRepository membershipRepository;
@@ -729,6 +732,28 @@ public class StorefrontService {
                     "Connect and verify Darb Assabil before publishing the storefront"
             );
         }
+
+        boolean configured = darbAssabilSettingsRepository
+                .findByMerchantId(merchantId)
+                .map(this::hasCompleteDarbAssabilSettings)
+                .orElse(false);
+
+        if (!configured) {
+            throw new InvalidStorefrontRequestException(
+                    "Complete and save the Darb Assabil pickup details and delivery service before publishing the storefront"
+            );
+        }
+    }
+
+    private boolean hasCompleteDarbAssabilSettings(DarbAssabilSettingsEntity settings) {
+        return hasText(settings.getOriginCountryCode())
+                && hasText(settings.getOriginCity())
+                && hasText(settings.getOriginArea())
+                && hasText(settings.getDefaultServiceId());
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     private Map<String, Object> deepCopy(
