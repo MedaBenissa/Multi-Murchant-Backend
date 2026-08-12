@@ -44,6 +44,7 @@ public class DigitalDeliveryOtpService {
 
     public PublicDigitalDeliveryOtpResponse sendCode(
             OrderEntity order,
+            String merchantName,
             String merchantSlug,
             String orderAccessToken
     ) {
@@ -72,7 +73,9 @@ public class DigitalDeliveryOtpService {
         challenge.setRevealTokenExpiresAt(null);
         challenge.setSentCount(challenge.getSentCount() + 1);
         repository.save(challenge);
-        emailService.sendVerificationCode(order.getCustomerEmail(), merchantSlug, order.getId(), orderAccessToken, code);
+        emailService.sendVerificationCode(
+                order.getCustomerEmail(), merchantName, merchantSlug, order.getId(), orderAccessToken, code
+        );
         return new PublicDigitalDeliveryOtpResponse(expiresAt);
     }
 

@@ -3,6 +3,8 @@ package com.platform.name.Integration.ErpNext.EzonePay;
 import com.platform.name.Buisness.Exceptions.Integration.EzonePayIntegrationException;
 import com.platform.name.Buisness.Exceptions.Order.OrderNotFoundException;
 import com.platform.name.Buisness.Notification.MerchantNotificationService;
+import com.platform.name.Buisness.Order.CustomerDeliveryEmailService;
+import com.platform.name.Buisness.Order.OrderAccessLinkService;
 import com.platform.name.Buisness.ProductService.Digital.DigitalOrderFulfillmentService;
 import com.platform.name.Buisness.ProductService.Digital.DigitalProductInventoryService;
 import com.platform.name.Buisness.Subscription.MerchantSubscriptionService;
@@ -76,6 +78,8 @@ public class EzonePayPaymentService {
     private final ErpNextOrderSyncQueue erpNextOrderSyncQueue;
     private final DigitalOrderFulfillmentService digitalOrderFulfillmentService;
     private final DigitalProductInventoryService digitalInventoryService;
+    private final CustomerDeliveryEmailService customerDeliveryEmailService;
+    private final OrderAccessLinkService orderAccessLinkService;
     private final TransactionTemplate transactionTemplate;
 
     public EzonePayPaymentService(
@@ -94,6 +98,8 @@ public class EzonePayPaymentService {
             ErpNextOrderSyncQueue erpNextOrderSyncQueue,
             DigitalOrderFulfillmentService digitalOrderFulfillmentService,
             DigitalProductInventoryService digitalInventoryService,
+            CustomerDeliveryEmailService customerDeliveryEmailService,
+            OrderAccessLinkService orderAccessLinkService,
             PlatformTransactionManager transactionManager
     ) {
         this.connectionService = connectionService;
@@ -111,6 +117,8 @@ public class EzonePayPaymentService {
         this.erpNextOrderSyncQueue = erpNextOrderSyncQueue;
         this.digitalOrderFulfillmentService = digitalOrderFulfillmentService;
         this.digitalInventoryService = digitalInventoryService;
+        this.customerDeliveryEmailService = customerDeliveryEmailService;
+        this.orderAccessLinkService = orderAccessLinkService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -565,6 +573,8 @@ public class EzonePayPaymentService {
             order.setPaymentStatus(PaymentStatus.Failed);
             notificationService.paymentStatusChanged(order, PaymentStatus.Failed);
             notificationService.orderStatusChanged(order, OrderStatus.Cancelled);
+            sendPaymentEmail(order, PaymentStatus.Failed);
+            sendOrderEmail(order, OrderStatus.Cancelled);
             erpNextOrderSyncQueue.enqueueCancel(order);
         }
     }
@@ -707,10 +717,40 @@ public class EzonePayPaymentService {
             order.setPaymentStatus(PaymentStatus.Paid);
             order.setPaidAt(payment.getPaidAt());
             notificationService.paymentStatusChanged(order, PaymentStatus.Paid);
+            sendPaymentEmail(order, PaymentStatus.Paid);
+            OrderStatus statusBeforeFulfillment = order.getOrderStatus();
             digitalOrderFulfillmentService.fulfillPaidOrder(order);
+            if (statusBeforeFulfillment != OrderStatus.Completed && order.getOrderStatus() == OrderStatus.Completed) {
+                sendOrderEmail(order, OrderStatus.Completed);
+            }
             erpNextOrderSyncQueue.enqueueInvoice(order);
         }
         return MarkPaidOutcome.Paid;
+    }
+
+    private void sendPaymentEmail(OrderEntity order, PaymentStatus status) {
+        try {
+            MerchantEntity merchant = merchantRepository.findById(order.getMerchantId()).orElse(null);
+            if (merchant == null) return;
+            customerDeliveryEmailService.sendPaymentStatusUpdate(
+                    order, merchant.getName(), merchant.getSlug(), orderAccessLinkService.issue(order), status
+            );
+        } catch (RuntimeException exception) {
+            // Provider confirmation must not be retried or rolled back because SMTP is unavailable.
+            log.warn("A customer payment-status email could not be delivered");
+        }
+    }
+
+    private void sendOrderEmail(OrderEntity order, OrderStatus status) {
+        try {
+            MerchantEntity merchant = merchantRepository.findById(order.getMerchantId()).orElse(null);
+            if (merchant == null) return;
+            customerDeliveryEmailService.sendOrderStatusUpdate(
+                    order, merchant.getName(), merchant.getSlug(), orderAccessLinkService.issue(order), status
+            );
+        } catch (RuntimeException exception) {
+            log.warn("A customer order-status email could not be delivered");
+        }
     }
 
     private RemoteTransaction parseTransaction(JsonNode node, Long fallbackId) {

@@ -7,7 +7,7 @@ import com.platform.name.Buisness.Notification.MerchantNotificationService;
 import com.platform.name.Buisness.Order.OrderConverter;
 import com.platform.name.Buisness.ProductService.Digital.DigitalOrderFulfillmentService;
 import com.platform.name.Buisness.Order.CustomerDeliveryEmailService;
-import com.platform.name.Buisness.Order.DigitalDeliveryOtpService;
+import com.platform.name.Buisness.Order.OrderAccessLinkService;
 import com.platform.name.Domain.Merchant.MembershipStatus;
 import com.platform.name.Domain.Merchant.MerchantRole;
 import com.platform.name.Domain.Order.Order;
@@ -47,8 +47,8 @@ public class OrderPaymentService {
     private final DigitalOrderFulfillmentService digitalOrderFulfillmentService;
     private final PaymentProofService paymentProofService;
     private final MerchantRepository merchantRepository;
-    private final DigitalDeliveryOtpService digitalDeliveryOtpService;
     private final CustomerDeliveryEmailService customerDeliveryEmailService;
+    private final OrderAccessLinkService orderAccessLinkService;
 
     @Transactional(readOnly = true)
     public PaymentProofFile getPaymentProof(
@@ -112,8 +112,12 @@ public class OrderPaymentService {
             proofRepository.save(proof);
         }
         notificationService.paymentStatusChanged(order, PaymentStatus.Paid);
+        OrderStatus statusBeforeFulfillment = order.getOrderStatus();
         digitalOrderFulfillmentService.fulfillPaidOrder(order);
-        sendDigitalDeliveryAccessLink(order);
+        sendPaymentStatusEmail(order, PaymentStatus.Paid);
+        if (statusBeforeFulfillment != OrderStatus.Completed && order.getOrderStatus() == OrderStatus.Completed) {
+            sendOrderStatusEmail(order, OrderStatus.Completed);
+        }
         erpNextOrderSyncQueue.enqueueInvoice(order);
         if (proof != null) {
             attachProof(order, proof);
@@ -151,6 +155,7 @@ public class OrderPaymentService {
             proofRepository.save(proof);
         }
         notificationService.paymentStatusChanged(order, PaymentStatus.Failed);
+        sendPaymentStatusEmail(order, PaymentStatus.Failed);
         if (proof != null) {
             attachProof(order, proof);
         }
@@ -170,12 +175,6 @@ public class OrderPaymentService {
         return orderRepository.findById(orderId)
                 .filter(order -> merchantId.equals(order.getMerchantId()))
                 .orElseThrow(() -> new OrderNotFoundException("Order not found"));
-    }
-
-    private boolean containsDigitalItems(OrderEntity order) {
-        return order.getItems() != null
-                && order.getItems().stream()
-                .anyMatch(item -> item.getProductType() == com.platform.name.Domain.Product.ProductType.Digital);
     }
 
     private void requireBankTransfer(OrderEntity order) {
@@ -206,24 +205,27 @@ public class OrderPaymentService {
         order.setPaymentProofReviewedAt(proof.getReviewedAt());
     }
 
-    private void sendDigitalDeliveryAccessLink(OrderEntity order) {
-        if (!containsDigitalItems(order)) return;
+    private void sendPaymentStatusEmail(OrderEntity order, PaymentStatus status) {
         try {
-            String merchantSlug = merchantRepository.findById(order.getMerchantId())
-                    .map(merchant -> merchant.getSlug())
+            var merchant = merchantRepository.findById(order.getMerchantId())
                     .orElseThrow(() -> new IllegalStateException("Merchant not found"));
-            String accessToken = digitalDeliveryOtpService.issueApprovedAccessToken(order);
-            customerDeliveryEmailService.sendApprovedOrderLink(
-                    order.getCustomerEmail(), merchantSlug, order.getId(), accessToken
+            customerDeliveryEmailService.sendPaymentStatusUpdate(
+                    order, merchant.getName(), merchant.getSlug(), orderAccessLinkService.issue(order), status
             );
         } catch (RuntimeException exception) {
-            // Payment approval and code fulfillment must not be rolled back because a mail
-            // provider is briefly unavailable. The existing secure order link still works.
-            log.warn(
-                    "Could not email the approved digital-delivery link for order {}: {}",
-                    order.getId(),
-                    exception.getClass().getSimpleName()
+            log.warn("A customer payment-status email could not be delivered");
+        }
+    }
+
+    private void sendOrderStatusEmail(OrderEntity order, OrderStatus status) {
+        try {
+            var merchant = merchantRepository.findById(order.getMerchantId())
+                    .orElseThrow(() -> new IllegalStateException("Merchant not found"));
+            customerDeliveryEmailService.sendOrderStatusUpdate(
+                    order, merchant.getName(), merchant.getSlug(), orderAccessLinkService.issue(order), status
             );
+        } catch (RuntimeException exception) {
+            log.warn("A customer order-status email could not be delivered");
         }
     }
 

@@ -102,6 +102,7 @@ public class OrderService {
     private final DigitalProductCodeCipher digitalCodeCipher;
     private final DigitalDeliveryOtpService digitalDeliveryOtpService;
     private final CustomerDeliveryEmailService customerDeliveryEmailService;
+    private final OrderAccessLinkService orderAccessLinkService;
 
     @Transactional
     public PublicOrderResponse createOrder(
@@ -331,7 +332,7 @@ public class OrderService {
         PublicOrderResponse response = toPublicResponse(
                 savedOrder, merchantCurrency(merchant), orderAccessToken
         );
-        sendOrderAccessLinkSafely(savedOrder, merchantSlug, orderAccessToken);
+        sendOrderAccessLinkSafely(savedOrder, merchant.getName(), merchant.getSlug(), orderAccessToken);
         customerService.recordOrder(merchant.getId(), customer.getId());
         return response;
     }
@@ -463,7 +464,7 @@ public class OrderService {
         if (!matchesPublicAccessToken(order, publicToken)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found");
         }
-        return digitalDeliveryOtpService.sendCode(order, merchant.getSlug(), publicToken.trim());
+        return digitalDeliveryOtpService.sendCode(order, merchant.getName(), merchant.getSlug(), publicToken.trim());
     }
 
     @Transactional
@@ -512,6 +513,8 @@ public class OrderService {
 
         if (order.getPaymentStatus() != PaymentStatus.Refunded) {
             order.setPaymentStatus(PaymentStatus.Cancelled);
+            notificationService.paymentStatusChanged(order, PaymentStatus.Cancelled);
+            sendPaymentStatusEmailSafely(order, PaymentStatus.Cancelled);
         }
 
         return OrderConverter.converToOrder(order);
@@ -530,6 +533,7 @@ public class OrderService {
         cancelOrderAndRestoreStock(order, order.getMerchantId());
         order.setPaymentStatus(PaymentStatus.Cancelled);
         notificationService.paymentStatusChanged(order, PaymentStatus.Cancelled);
+        sendPaymentStatusEmailSafely(order, PaymentStatus.Cancelled);
     }
 
     @Transactional
@@ -550,6 +554,7 @@ public class OrderService {
 
         order.setOrderStatus(newStatus);
         notificationService.orderStatusChanged(order, newStatus);
+        sendOrderStatusEmailSafely(order, newStatus);
 
         if (newStatus == OrderStatus.Completed) {
             erpNextOrderSyncQueue.enqueueFulfill(order);
@@ -619,15 +624,21 @@ public class OrderService {
                     order,
                     PaymentStatus.Refunded
             );
+            sendPaymentStatusEmailSafely(order, PaymentStatus.Refunded);
 
             return OrderConverter.converToOrder(order);
         }
 
         order.setPaymentStatus(newStatus);
         notificationService.paymentStatusChanged(order, newStatus);
+        sendPaymentStatusEmailSafely(order, newStatus);
 
         if (newStatus == PaymentStatus.Paid) {
+            OrderStatus statusBeforeFulfillment = order.getOrderStatus();
             digitalOrderFulfillmentService.fulfillPaidOrder(order);
+            if (statusBeforeFulfillment != OrderStatus.Completed && order.getOrderStatus() == OrderStatus.Completed) {
+                sendOrderStatusEmailSafely(order, OrderStatus.Completed);
+            }
             erpNextOrderSyncQueue.enqueueInvoice(order);
         }
 
@@ -800,6 +811,7 @@ public class OrderService {
                 OrderStatus.Cancelled
         );
         erpNextOrderSyncQueue.enqueueCancel(order);
+        sendOrderStatusEmailSafely(order, OrderStatus.Cancelled);
     }
 
     private void validateOrderStatusTransition(
@@ -1087,20 +1099,39 @@ public class OrderService {
 
     private void sendOrderAccessLinkSafely(
             OrderEntity order,
+            String merchantName,
             String merchantSlug,
             String orderAccessToken
     ) {
         try {
-            customerDeliveryEmailService.sendOrderAccessLink(
-                    order.getCustomerEmail(), merchantSlug, order.getId(), orderAccessToken
-            );
+            customerDeliveryEmailService.sendOrderConfirmation(order, merchantName, merchantSlug, orderAccessToken);
         } catch (RuntimeException exception) {
             // Mail availability must not decide whether a completed checkout succeeds.
-            log.warn(
-                    "Could not email the secure order link for order {}: {}",
-                    order.getId(),
-                    exception.getClass().getSimpleName()
+            log.warn("A customer order confirmation email could not be delivered");
+        }
+    }
+
+    private void sendOrderStatusEmailSafely(OrderEntity order, OrderStatus status) {
+        try {
+            MerchantEntity merchant = merchantRepository.findById(order.getMerchantId()).orElse(null);
+            if (merchant == null) return;
+            customerDeliveryEmailService.sendOrderStatusUpdate(
+                    order, merchant.getName(), merchant.getSlug(), orderAccessLinkService.issue(order), status
             );
+        } catch (RuntimeException exception) {
+            log.warn("A customer order-status email could not be delivered");
+        }
+    }
+
+    private void sendPaymentStatusEmailSafely(OrderEntity order, PaymentStatus status) {
+        try {
+            MerchantEntity merchant = merchantRepository.findById(order.getMerchantId()).orElse(null);
+            if (merchant == null) return;
+            customerDeliveryEmailService.sendPaymentStatusUpdate(
+                    order, merchant.getName(), merchant.getSlug(), orderAccessLinkService.issue(order), status
+            );
+        } catch (RuntimeException exception) {
+            log.warn("A customer payment-status email could not be delivered");
         }
     }
 
