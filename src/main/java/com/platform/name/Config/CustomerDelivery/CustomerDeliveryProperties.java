@@ -8,7 +8,8 @@ import java.time.Duration;
 @ConfigurationProperties(prefix = "platform.customer-delivery")
 public class CustomerDeliveryProperties {
     private boolean emailEnabled;
-    private String fromAddress = "";
+    private String resendApiKey = "";
+    private String resendFromAddress = "";
     private URI storefrontBaseUrl = URI.create("http://localhost:5173");
     private String otpHmacKey = "";
     private Duration otpTtl = Duration.ofMinutes(10);
@@ -19,8 +20,10 @@ public class CustomerDeliveryProperties {
 
     public boolean isEmailEnabled() { return emailEnabled; }
     public void setEmailEnabled(boolean emailEnabled) { this.emailEnabled = emailEnabled; }
-    public String getFromAddress() { return fromAddress; }
-    public void setFromAddress(String fromAddress) { this.fromAddress = fromAddress == null ? "" : fromAddress.trim(); }
+    public String getResendApiKey() { return resendApiKey; }
+    public void setResendApiKey(String resendApiKey) { this.resendApiKey = resendApiKey == null ? "" : resendApiKey.trim(); }
+    public String getResendFromAddress() { return resendFromAddress; }
+    public void setResendFromAddress(String resendFromAddress) { this.resendFromAddress = resendFromAddress == null ? "" : resendFromAddress.trim(); }
     public URI getStorefrontBaseUrl() { return storefrontBaseUrl; }
     public void setStorefrontBaseUrl(URI storefrontBaseUrl) { this.storefrontBaseUrl = storefrontBaseUrl; }
     public String getOtpHmacKey() { return otpHmacKey; }

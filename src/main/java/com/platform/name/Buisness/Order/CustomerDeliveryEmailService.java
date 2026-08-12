@@ -6,34 +6,40 @@ import com.platform.name.Domain.Order.PaymentMethod;
 import com.platform.name.Domain.Order.PaymentStatus;
 import com.platform.name.Persistence.Entity.Order.OrderEntity;
 import com.platform.name.Persistence.Entity.Order.OrderItemEntity;
-import jakarta.mail.MessagingException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
-import org.springframework.mail.MailException;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URI;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.List;
 import java.util.Locale;
+import java.time.Duration;
 
 @Service
 public class CustomerDeliveryEmailService {
     private static final Logger log = LoggerFactory.getLogger(CustomerDeliveryEmailService.class);
+    private static final URI RESEND_EMAILS_URI = URI.create("https://api.resend.com/emails");
     private final CustomerDeliveryProperties properties;
-    private final ObjectProvider<JavaMailSender> mailSenderProvider;
+    private final HttpClient resendHttpClient;
 
-    public CustomerDeliveryEmailService(CustomerDeliveryProperties properties, ObjectProvider<JavaMailSender> mailSenderProvider) {
+    public CustomerDeliveryEmailService(CustomerDeliveryProperties properties) {
         this.properties = properties;
-        this.mailSenderProvider = mailSenderProvider;
+        this.resendHttpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(5))
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
     }
 
     public void requireReady() {
@@ -129,23 +135,67 @@ public class CustomerDeliveryEmailService {
 
     private void sendRequired(String recipient, String subject, String text, String html) {
         try {
-            MimeMessageHelper message = new MimeMessageHelper(sender().createMimeMessage(), StandardCharsets.UTF_8.name());
-            message.setFrom(properties.getFromAddress());
-            message.setTo(recipient);
-            message.setSubject(subject);
-            message.setText(text, html);
-            sender().send(message.getMimeMessage());
-        } catch (MessagingException | RuntimeException exception) {
-            // Never log recipient data, OTPs, links, message bodies, or SMTP provider responses.
-            log.warn("Customer delivery email could not be sent because the SMTP provider rejected or could not deliver it");
+            String body = resendPayload(properties.getResendFromAddress(), recipient, subject, html, text);
+            HttpRequest request = HttpRequest.newBuilder(RESEND_EMAILS_URI)
+                    .timeout(Duration.ofSeconds(12))
+                    .header("Authorization", "Bearer " + properties.getResendApiKey())
+                    .header("Content-Type", "application/json")
+                    .header("User-Agent", "SmartMasar/1.0")
+                    .header("Idempotency-Key", emailIdempotencyKey(recipient, subject, html))
+                    .POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
+                    .build();
+            HttpResponse<Void> response = resendHttpClient.send(request, HttpResponse.BodyHandlers.discarding());
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new IOException("Transactional email provider rejected the request");
+            }
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            log.warn("Customer delivery email could not be sent because the transactional email provider is unavailable");
+            throw unavailable();
+        } catch (IOException | RuntimeException exception) {
+            // Never log recipient data, OTPs, links, message bodies, API keys, or provider responses.
+            log.warn("Customer delivery email could not be sent because the transactional email provider rejected or could not deliver it");
             throw unavailable();
         }
     }
 
-    private JavaMailSender sender() {
-        JavaMailSender sender = mailSenderProvider.getIfAvailable();
-        if (sender == null) throw unavailable();
-        return sender;
+    private String emailIdempotencyKey(String recipient, String subject, String html) {
+        try {
+            return java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest((recipient + '\n' + subject + '\n' + html).getBytes(StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 is unavailable", exception);
+        }
+    }
+
+    private String resendPayload(String from, String recipient, String subject, String html, String text) {
+        return "{\"from\":\"" + json(from) + "\",\"to\":\"" + json(recipient) + "\",\"subject\":\"" + json(subject)
+                + "\",\"html\":\"" + json(html) + "\",\"text\":\"" + json(text) + "\"}";
+    }
+
+    private String json(String value) {
+        String safe = value == null ? "" : value;
+        StringBuilder escaped = new StringBuilder(safe.length() + 16);
+        for (int index = 0; index < safe.length(); index++) {
+            char character = safe.charAt(index);
+            switch (character) {
+                case '\"' -> escaped.append("\\\"");
+                case '\\' -> escaped.append("\\\\");
+                case '\b' -> escaped.append("\\b");
+                case '\f' -> escaped.append("\\f");
+                case '\n' -> escaped.append("\\n");
+                case '\r' -> escaped.append("\\r");
+                case '\t' -> escaped.append("\\t");
+                default -> {
+                    if (character < 0x20) {
+                        escaped.append(String.format(Locale.ROOT, "\\u%04x", (int) character));
+                    } else {
+                        escaped.append(character);
+                    }
+                }
+            }
+        }
+        return escaped.toString();
     }
 
     private String page(
@@ -184,9 +234,9 @@ public class CustomerDeliveryEmailService {
 
     private String readinessProblem() {
         if (!properties.isEmailEnabled()) return "email delivery is disabled";
-        if (properties.getFromAddress().isBlank()) return "sender address is not configured";
+        if (properties.getResendFromAddress().isBlank()) return "Resend sender address is not configured";
+        if (properties.getResendApiKey().isBlank()) return "Resend API key is not configured";
         if (properties.getOtpHmacKey().isBlank()) return "OTP signing key is not configured";
-        if (mailSenderProvider.getIfAvailable() == null) return "SMTP mail sender is not configured";
         return null;
     }
 
