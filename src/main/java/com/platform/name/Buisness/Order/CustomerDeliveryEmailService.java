@@ -203,23 +203,23 @@ public class CustomerDeliveryEmailService {
             String content, String link, String arabicButton, String englishButton
     ) {
         return "<!doctype html><html lang=\"ar\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head>"
-                + "<body style=\"margin:0;background:#070b18;padding:28px 12px;font-family:Tahoma,Arial,sans-serif;color:#f7f8ff\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\"><tr><td align=\"center\">"
-                + "<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"max-width:620px;background:#10182c;border:1px solid #283653;border-radius:20px;overflow:hidden\"><tr><td style=\"padding:25px 30px;background:#171b39\">"
-                + "<div style=\"font-weight:800;font-size:19px\">" + escape(safeMerchantName(merchantName)) + "</div><div style=\"font-size:12px;color:#b9c5e7;margin-top:5px\">عبر SmartMasar</div></td></tr>"
-                + "<tr><td style=\"padding:32px 30px\"><div style=\"color:#a970ff;font-size:12px;font-weight:800;letter-spacing:.08em\">تحديث الطلب · ORDER UPDATE</div><h1 style=\"font-size:28px;line-height:1.25;margin:12px 0 8px\">" + escape(arabicTitle) + "</h1>"
-                + "<p style=\"margin:0;color:#d3dcf3;font-size:16px;line-height:1.7\">" + escape(arabicMessage) + "</p>" + content
-                + "<div style=\"margin-top:26px;text-align:center\"><a href=\"" + escape(link) + "\" style=\"display:inline-block;background:#8b00ff;color:#fff;text-decoration:none;font-weight:800;padding:14px 24px;border-radius:10px\">" + escape(arabicButton) + " <span dir=\"ltr\">· " + escape(englishButton) + "</span></a></div>"
-                + "<hr style=\"border:0;border-top:1px solid #293652;margin:30px 0 18px\"><div dir=\"ltr\" style=\"font-family:Arial,sans-serif;color:#d3dcf3;font-size:14px;line-height:1.6\"><strong style=\"color:#fff\">" + escape(englishTitle) + "</strong><br>" + escape(englishMessage) + "</div>"
-                + "<p style=\"color:#91a0c2;font-size:12px;line-height:1.6;margin:22px 0 0\">لأمانك، لا تشارك هذا الرابط مع أي شخص. · For your security, never share this link.</p></td></tr></table></td></tr></table></body></html>";
+                + "<body style=\"margin:0;background:#020617;padding:28px 12px;font-family:Tahoma,Arial,sans-serif;color:#f8fafc\"><table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\"><tr><td align=\"center\">"
+                + "<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"max-width:620px;background:#0f172a;border:1px solid #1e293b;border-radius:20px;overflow:hidden\"><tr><td style=\"padding:25px 30px;background:#0f172a\">"
+                + "<div style=\"font-weight:800;font-size:19px\">" + escape(safeMerchantName(merchantName)) + "</div><div style=\"font-size:12px;color:#94a3b8;margin-top:5px\">عبر SmartMasar</div></td></tr>"
+                + "<tr><td style=\"padding:32px 30px\"><div style=\"color:#c4b5fd;font-size:12px;font-weight:800;letter-spacing:.08em\">تحديث الطلب · ORDER UPDATE</div><h1 style=\"font-size:28px;line-height:1.25;margin:12px 0 8px\">" + escape(arabicTitle) + "</h1>"
+                + "<p style=\"margin:0;color:#cbd5e1;font-size:16px;line-height:1.7\">" + escape(arabicMessage) + "</p>" + content
+                + "<div style=\"margin-top:26px;text-align:center\"><a href=\"" + escape(link) + "\" style=\"display:inline-block;background:#7c3aed;color:#fff;text-decoration:none;font-weight:800;padding:14px 24px;border-radius:10px\">" + escape(arabicButton) + " <span dir=\"ltr\">· " + escape(englishButton) + "</span></a></div>"
+                + "<hr style=\"border:0;border-top:1px solid #1e293b;margin:30px 0 18px\"><div dir=\"ltr\" style=\"font-family:Arial,sans-serif;color:#cbd5e1;font-size:14px;line-height:1.6\"><strong style=\"color:#f8fafc\">" + escape(englishTitle) + "</strong><br>" + escape(englishMessage) + "</div>"
+                + "<p style=\"color:#94a3b8;font-size:12px;line-height:1.6;margin:22px 0 0\">لأمانك، لا تشارك هذا الرابط مع أي شخص. · For your security, never share this link.</p></td></tr></table></td></tr></table></body></html>";
     }
 
     private String orderSummary(OrderEntity order) {
         List<OrderItemEntity> items = order.getItems() == null ? List.of() : order.getItems();
         String itemText = items.stream().limit(4).map(item -> escape(item.getProductName()) + " × " + item.getQuantity()).reduce((a, b) -> a + "<br>" + b).orElse("—");
         if (items.size() > 4) itemText += "<br>+ " + (items.size() - 4) + " المزيد";
-        return "<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin-top:24px;border:1px solid #2a3856;border-radius:12px;background:#0a1122\"><tr><td style=\"padding:18px\">"
-                + "<div style=\"font-size:12px;color:#9eacd0\">طلب رقم</div><strong>#" + order.getId() + "</strong><div style=\"height:14px\"></div><div style=\"font-size:12px;color:#9eacd0\">الإجمالي</div><strong>" + money(order.getTotalAmount(), order.getShippingCurrency()) + "</strong>"
-                + "<div style=\"height:14px\"></div><div style=\"font-size:12px;color:#9eacd0\">المنتجات</div><div style=\"margin-top:5px;line-height:1.6\">" + itemText + "</div></td></tr></table>";
+        return "<table role=\"presentation\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin-top:24px;border:1px solid #1e293b;border-radius:12px;background:#020617\"><tr><td style=\"padding:18px\">"
+                + "<div style=\"font-size:12px;color:#94a3b8\">طلب رقم</div><strong>#" + order.getId() + "</strong><div style=\"height:14px\"></div><div style=\"font-size:12px;color:#94a3b8\">الإجمالي</div><strong>" + money(order.getTotalAmount(), order.getShippingCurrency()) + "</strong>"
+                + "<div style=\"height:14px\"></div><div style=\"font-size:12px;color:#94a3b8\">المنتجات</div><div style=\"margin-top:5px;line-height:1.6\">" + itemText + "</div></td></tr></table>";
     }
 
     private String money(BigDecimal amount, String currency) {
