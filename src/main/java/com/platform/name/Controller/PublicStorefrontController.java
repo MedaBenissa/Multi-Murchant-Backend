@@ -36,6 +36,13 @@ public class PublicStorefrontController {
         return ResponseEntity.ok().cacheControl(CacheControl.maxAge(30, TimeUnit.SECONDS).cachePublic()).body(response);
     }
 
+    @GetMapping("/by-domain")
+    public ResponseEntity<PublicStorefrontResponse> getPublishedStorefrontByDomain(@RequestParam String hostname) {
+        PublicStorefrontResponse response = publicStorefrontService.getPublishedStorefrontByCustomDomain(hostname);
+
+        return ResponseEntity.ok().cacheControl(CacheControl.maxAge(30, TimeUnit.SECONDS).cachePublic()).body(response);
+    }
+
     @GetMapping("/{merchantSlug}/payment-options")
     public ResponseEntity<PublicPaymentOptionsResponse> getPaymentOptions(
             @PathVariable String merchantSlug

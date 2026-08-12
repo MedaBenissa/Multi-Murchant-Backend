@@ -4,6 +4,7 @@ import com.platform.name.Buisness.Subscription.MerchantSubscriptionService;
 import com.platform.name.Domain.Product.ProductStatus;
 import com.platform.name.Domain.Product.ProductColor;
 import com.platform.name.Domain.Store.Public.PublicStorefrontResponse;
+import com.platform.name.Domain.Store.StorefrontCustomDomainStatus;
 import com.platform.name.Domain.Store.StorefrontPageType;
 import com.platform.name.Domain.Store.StorefrontStatus;
 
@@ -12,6 +13,8 @@ import com.platform.name.Persistence.Entity.Merchant.MerchantRepository;
 import com.platform.name.Persistence.Entity.Product.ProductEntity;
 import com.platform.name.Persistence.Entity.Product.ProductRepository;
 import com.platform.name.Persistence.Entity.Store.StorefrontEntity;
+import com.platform.name.Persistence.Entity.Store.StorefrontCustomDomainEntity;
+import com.platform.name.Persistence.Entity.Store.StorefrontCustomDomainRepository;
 import com.platform.name.Persistence.Entity.Store.StorefrontRepository;
 
 import com.platform.name.Persistence.Entity.Store.page.StorefrontPageEntity;
@@ -32,6 +35,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.net.IDN;
 
 @Service("publicStorefrontService")
 @RequiredArgsConstructor
@@ -41,6 +45,7 @@ public class PublicStorefrontService {
 
     private final MerchantRepository merchantRepository;
     private final StorefrontRepository storefrontRepository;
+    private final StorefrontCustomDomainRepository customDomainRepository;
     private final StorefrontPageRepository storefrontPageRepository;
     private final ProductRepository productRepository;
     private final MerchantSubscriptionService merchantSubscriptionService;
@@ -51,6 +56,35 @@ public class PublicStorefrontService {
         String normalizedSlug = normalizeSlug(merchantSlug);
 
         MerchantEntity merchant = merchantRepository.findBySlugIgnoreCase(normalizedSlug).orElseThrow(this::storeUnavailable);
+        return getPublishedStorefront(merchant, normalizedSlug);
+    }
+
+    /**
+     * Resolves only domains that Cloudflare has verified and activated. The
+     * hostname is never used to choose a storefront until that provider state
+     * is persisted, which prevents an unverified domain claim from exposing a
+     * merchant's store.
+     */
+    @Transactional(readOnly = true)
+    public PublicStorefrontResponse getPublishedStorefrontByCustomDomain(String hostname) {
+        StorefrontCustomDomainEntity domain = customDomainRepository
+                .findByHostnameAndStatus(
+                        normalizeHostname(hostname),
+                        StorefrontCustomDomainStatus.Active
+                )
+                .orElseThrow(this::storeUnavailable);
+
+        MerchantEntity merchant = merchantRepository
+                .findById(domain.getMerchantId())
+                .orElseThrow(this::storeUnavailable);
+
+        return getPublishedStorefront(merchant, stringProperty(merchant, "slug", ""));
+    }
+
+    private PublicStorefrontResponse getPublishedStorefront(
+            MerchantEntity merchant,
+            String fallbackSlug
+    ) {
         if (!merchantSubscriptionService.isStorefrontAccessAllowed(merchant.getId())) {
             throw storeUnavailable();
         }
@@ -91,7 +125,7 @@ public class PublicStorefrontService {
         return new PublicStorefrontResponse(new PublicStorefrontResponse.Merchant(
                         merchant.getId(),
                         stringProperty(merchant, "name", "Store"),
-                        stringProperty(merchant, "slug", normalizedSlug)),
+                        stringProperty(merchant, "slug", fallbackSlug)),
                 toPublicStorefront(storefront),
                 pages,
                 products
@@ -173,6 +207,27 @@ public class PublicStorefrontService {
         }
 
         return normalized;
+    }
+
+    private String normalizeHostname(String hostname) {
+        if (hostname == null) {
+            throw storeUnavailable();
+        }
+
+        String raw = hostname.trim().toLowerCase(Locale.ROOT);
+        if (raw.isEmpty() || raw.length() > 253 || raw.contains("://") || raw.contains("/") || raw.contains("@")) {
+            throw storeUnavailable();
+        }
+
+        try {
+            String ascii = IDN.toASCII(raw, IDN.USE_STD3_ASCII_RULES).toLowerCase(Locale.ROOT);
+            if (!ascii.matches("(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}")) {
+                throw storeUnavailable();
+            }
+            return ascii;
+        } catch (IllegalArgumentException exception) {
+            throw storeUnavailable();
+        }
     }
 
     private boolean isCurrencyCode(String value) {
