@@ -135,7 +135,7 @@ public class CustomerDeliveryEmailService {
             message.setSubject(subject);
             message.setText(text, html);
             sender().send(message.getMimeMessage());
-        } catch (MailException | MessagingException exception) {
+        } catch (MessagingException | RuntimeException exception) {
             // Never log recipient data, OTPs, links, message bodies, or SMTP provider responses.
             log.warn("Customer delivery email could not be sent because the SMTP provider rejected or could not deliver it");
             throw unavailable();
