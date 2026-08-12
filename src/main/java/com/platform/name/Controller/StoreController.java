@@ -148,6 +148,15 @@ public class StoreController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping("/domains/{domainId}/refresh")
+    public ResponseEntity<StorefrontCustomDomainResponse> refreshCustomDomain(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long merchantId,
+            @PathVariable Long domainId
+    ) {
+        return ResponseEntity.ok(storefrontCustomDomainService.refreshDomain(merchantId, jwt.getSubject(), domainId));
+    }
+
     public record UploadStorefrontImageResponse(
             String url,
             Integer width,
