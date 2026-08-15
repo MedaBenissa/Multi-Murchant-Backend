@@ -38,9 +38,7 @@ public class OrderEntity {
     @Column(name = "customerEmail", nullable = false)
     private String customerEmail;
 
-    // A phone number is mandatory for shipments, but not for a digital-only
-    // checkout where email is the secure delivery channel.
-    @Column(name = "customerPhone")
+    @Column(name = "customerPhone", nullable = false)
     private String customerPhone;
 
     @Column(name = "shipping_provider", length = 40)

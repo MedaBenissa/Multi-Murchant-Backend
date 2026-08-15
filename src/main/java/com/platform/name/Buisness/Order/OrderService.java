@@ -1305,6 +1305,10 @@ public class OrderService {
             throw badRequest("Customer email is invalid");
         }
 
+        if (request.customerPhone() == null || request.customerPhone().trim().isEmpty()) {
+            throw badRequest("Customer phone is required");
+        }
+
         if (request.items() == null || request.items().isEmpty()) {
             throw badRequest("The order must contain at least one product");
         }
