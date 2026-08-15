@@ -9,7 +9,7 @@ import java.util.Map;
 
 @ConfigurationProperties(prefix = "platform.integrations.ezone-pay")
 public class EzonePayIntegrationProperties {
-    private URI baseUrl = URI.create("https://test.ezonepay.ly");
+    private URI baseUrl = URI.create("https://api.ezonepay.ly");
     private String encryptionKey = "";
     private URI publicApiBaseUrl;
     private URI storefrontBaseUrl = URI.create("http://localhost:5173");
