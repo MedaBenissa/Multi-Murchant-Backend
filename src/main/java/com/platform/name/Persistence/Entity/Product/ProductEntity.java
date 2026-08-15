@@ -45,6 +45,10 @@ public class ProductEntity {
     )
     private Long merchantId;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "category_id", foreignKey = @ForeignKey(name = "fk_products_category"))
+    private ProductCategoryEntity category;
+
     @Column(name = "name", nullable = false)
     private String name;
 

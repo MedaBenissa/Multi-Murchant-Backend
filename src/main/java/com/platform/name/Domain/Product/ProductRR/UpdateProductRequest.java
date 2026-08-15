@@ -17,6 +17,7 @@ import java.util.List;
 @Builder
 public class UpdateProductRequest {
     private String name;
+    private String categoryName;
     private String description;
     private BigDecimal price;
     private BigDecimal unitCost;

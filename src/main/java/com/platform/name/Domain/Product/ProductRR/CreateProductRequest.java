@@ -16,6 +16,7 @@ import java.util.List;
 @AllArgsConstructor
 public class CreateProductRequest {
     private String name;
+    private String categoryName;
     private String description;
     private BigDecimal price;
     private BigDecimal unitCost;

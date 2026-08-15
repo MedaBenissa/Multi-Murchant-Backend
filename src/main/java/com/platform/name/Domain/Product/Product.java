@@ -15,6 +15,7 @@ import java.util.List;
 public class Product {
     private Long id;
     private Long merchantId;
+    private ProductCategory category;
     private String name;
     private String slug;
     private String description;

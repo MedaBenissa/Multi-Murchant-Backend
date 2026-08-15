@@ -47,6 +47,7 @@ public class StorefrontProductReader {
                 product.isFeatured(),
                 product.getProductType(),
                 product.getDigitalInstructions(),
+                product.getCategory() == null ? null : product.getCategory().getName(),
                 product.getColors() == null ? List.of() : product.getColors().stream()
                         .map(color -> new ProductColor(
                                 color.getName(),

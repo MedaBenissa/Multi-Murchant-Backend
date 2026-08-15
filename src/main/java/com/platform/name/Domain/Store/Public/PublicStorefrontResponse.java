@@ -68,6 +68,7 @@ public record PublicStorefrontResponse(
             boolean inStock,
             boolean featured,
             ProductType productType,
+            String categoryName,
             List<ProductColor> colors
     ) {
     }

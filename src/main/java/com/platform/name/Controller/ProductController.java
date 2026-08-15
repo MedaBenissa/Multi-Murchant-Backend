@@ -3,6 +3,7 @@ package com.platform.name.Controller;
 
 import com.platform.name.Buisness.ProductService.ProductService;
 import com.platform.name.Domain.Product.Product;
+import com.platform.name.Domain.Product.ProductCategory;
 import com.platform.name.Domain.Product.ProductRR.CreateProductRequest;
 import com.platform.name.Domain.Product.ProductRR.PaginationResponse;
 import com.platform.name.Domain.Product.ProductRR.ProductCountResponse;
@@ -25,6 +26,11 @@ public class ProductController {
         PaginationResponse<Product> response = productService.getAllProducts(merchantId, jwt.getSubject(), page, size);
 
         return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/categories")
+    public ResponseEntity<java.util.List<ProductCategory>> getCategories(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId) {
+        return ResponseEntity.ok(productService.getCategories(merchantId, jwt.getSubject()));
     }
 
     @GetMapping("/{productId}")

@@ -2,6 +2,7 @@ package com.platform.name.Buisness.ProductService;
 
 import com.platform.name.Buisness.ProductService.Digital.DigitalProductInventoryService;
 import com.platform.name.Domain.Product.Product;
+import com.platform.name.Domain.Product.ProductCategory;
 import com.platform.name.Domain.Product.ProductColor;
 import com.platform.name.Persistence.Entity.Product.ProductEntity;
 
@@ -26,6 +27,10 @@ public class ProductConverter {
         return Product.builder()
                 .id(productEntity.getId())
                 .merchantId(productEntity.getMerchantId())
+                .category(productEntity.getCategory() == null ? null : new ProductCategory(
+                        productEntity.getCategory().getId(),
+                        productEntity.getCategory().getName()
+                ))
                 .name(productEntity.getName())
                 .slug(productEntity.getSlug())
                 .description(productEntity.getDescription())

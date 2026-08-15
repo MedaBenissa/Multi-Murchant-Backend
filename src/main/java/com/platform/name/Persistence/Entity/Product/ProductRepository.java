@@ -15,8 +15,10 @@ import java.util.Optional;
 import jakarta.persistence.LockModeType;
 
 public interface ProductRepository extends JpaRepository<ProductEntity, Long> {
+    @EntityGraph(attributePaths = {"images", "category"})
     Page<ProductEntity> findAllByMerchantId(Long merchantId, Pageable pageable);
 
+    @EntityGraph(attributePaths = {"images", "category"})
     Optional<ProductEntity> findByIdAndMerchantId(Long productId, Long merchantId);
 
     long countByMerchantId(Long merchantId);
@@ -53,7 +55,7 @@ public interface ProductRepository extends JpaRepository<ProductEntity, Long> {
 
     List<ProductEntity> findAllByMerchantIdAndIdIn(Long merchantId, Collection<Long> productIds);
 
-    @EntityGraph(attributePaths = "images")
+    @EntityGraph(attributePaths = {"images", "category"})
     List<ProductEntity> findAllByMerchantIdAndProductStatusOrderByCreatedAtDesc(Long merchantId, ProductStatus productStatus);
 
     boolean existsByMerchantIdAndSlug(Long merchantId, String slug);

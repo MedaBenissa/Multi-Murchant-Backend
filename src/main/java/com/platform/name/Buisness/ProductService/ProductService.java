@@ -8,6 +8,7 @@ import com.platform.name.Domain.Merchant.MembershipStatus;
 import com.platform.name.Domain.Merchant.MerchantRole;
 import com.platform.name.Domain.Product.DigitalDeliveryType;
 import com.platform.name.Domain.Product.Product;
+import com.platform.name.Domain.Product.ProductCategory;
 import com.platform.name.Domain.Product.ProductColor;
 import com.platform.name.Domain.Product.ProductRR.CreateProductRequest;
 import com.platform.name.Domain.Product.ProductRR.PaginationResponse;
@@ -18,6 +19,8 @@ import com.platform.name.Persistence.Entity.Merchant.Membership.MembershipEntity
 import com.platform.name.Persistence.Entity.Merchant.Membership.MembershipRepository;
 import com.platform.name.Persistence.Entity.Product.ProductEntity;
 import com.platform.name.Persistence.Entity.Product.ProductColorEmbeddable;
+import com.platform.name.Persistence.Entity.Product.ProductCategoryEntity;
+import com.platform.name.Persistence.Entity.Product.ProductCategoryRepository;
 import com.platform.name.Persistence.Entity.Product.ProductRepository;
 import com.platform.name.Persistence.Entity.UserEntity;
 import com.platform.name.Persistence.Entity.UserRepository;
@@ -49,8 +52,10 @@ public class ProductService {
     private static final int MAX_DIGITAL_IMAGES = 2;
     private static final int MAX_PRODUCT_COLORS = 20;
     private static final int MAX_IMAGES_PER_COLOR = 10;
+    private static final int MAX_CATEGORY_NAME_LENGTH = 80;
 
     private final ProductRepository productRepository;
+    private final ProductCategoryRepository productCategoryRepository;
     private final MembershipRepository membershipRepository;
     private final UserRepository userRepository;
     private final DigitalProductInventoryService digitalInventoryService;
@@ -85,6 +90,14 @@ public class ProductService {
                 .hasNext(productPage.hasNext())
                 .hasPrevious(productPage.hasPrevious())
                 .build();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProductCategory> getCategories(Long merchantId, String authProviderId) {
+        requireMembership(merchantId, authProviderId);
+        return productCategoryRepository.findAllByMerchantIdOrderByNameAsc(merchantId).stream()
+                .map(category -> new ProductCategory(category.getId(), category.getName()))
+                .toList();
     }
 
     @Transactional
@@ -144,6 +157,7 @@ public class ProductService {
         }
         ProductEntity product = ProductEntity.builder()
                 .merchantId(merchantId)
+                .category(resolveCategory(merchantId, request.getCategoryName()))
                 .name(normalizedName)
                 .slug(generateUniqueSlug(merchantId, normalizedName))
                 .description(normalizedDescription)
@@ -191,6 +205,9 @@ public class ProductService {
 
         if (request.getName() != null) {
             product.setName(requireString(request.getName(), "Product name cannot be empty", MAX_PRODUCT_NAME_LENGTH, "Product name"));
+        }
+        if (request.getCategoryName() != null) {
+            product.setCategory(resolveCategory(merchantId, request.getCategoryName()));
         }
         if (request.getDescription() != null) {
             product.setDescription(requireString(request.getDescription(), "Product description cannot be empty", MAX_PRODUCT_DESCRIPTION_LENGTH, "Product description"));
@@ -315,6 +332,31 @@ public class ProductService {
     private ProductEntity requireProduct(Long merchantId, Long productId) {
         return productRepository.findByIdAndMerchantId(productId, merchantId)
                 .orElseThrow(() -> new ProductNotFoundException("Product not found"));
+    }
+
+    private ProductCategoryEntity resolveCategory(Long merchantId, String rawCategoryName) {
+        if (rawCategoryName == null || rawCategoryName.isBlank()) {
+            return null;
+        }
+
+        String name = Normalizer.normalize(rawCategoryName, Normalizer.Form.NFKC)
+                .trim()
+                .replaceAll("\\s+", " ");
+        if (name.isBlank()) return null;
+        if (name.length() > MAX_CATEGORY_NAME_LENGTH) {
+            throw new IllegalArgumentException("Category name cannot exceed " + MAX_CATEGORY_NAME_LENGTH + " characters");
+        }
+        if (name.chars().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Category name contains invalid characters");
+        }
+
+        String normalizedName = name.toLowerCase(Locale.ROOT);
+        return productCategoryRepository.findByMerchantIdAndNormalizedName(merchantId, normalizedName)
+                .orElseGet(() -> productCategoryRepository.save(ProductCategoryEntity.builder()
+                        .merchantId(merchantId)
+                        .name(name)
+                        .normalizedName(normalizedName)
+                        .build()));
     }
 
     private void ensureCanManageProducts(MembershipEntity membership) {

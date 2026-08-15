@@ -21,6 +21,7 @@ public record StorefrontProductResponse(
         boolean featured,
         ProductType productType,
         String digitalInstructions,
+        String categoryName,
         List<ProductColor> colors
 ) {
 }
