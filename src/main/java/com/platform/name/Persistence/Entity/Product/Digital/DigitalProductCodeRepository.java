@@ -20,6 +20,19 @@ public interface DigitalProductCodeRepository extends JpaRepository<DigitalProdu
 
     List<DigitalProductCodeEntity> findAllByProduct_IdOrderByIdAsc(Long productId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT code
+            FROM DigitalProductCodeEntity code
+            WHERE code.product.id = :productId
+              AND code.status IN (
+                com.platform.name.Domain.Product.DigitalCodeStatus.Available,
+                com.platform.name.Domain.Product.DigitalCodeStatus.Revoked
+              )
+            ORDER BY code.id ASC
+            """)
+    List<DigitalProductCodeEntity> findReplaceableForUpdate(@Param("productId") Long productId);
+
     void deleteAllByProduct_Id(Long productId);
 
     List<DigitalProductCodeEntity> findAllByReservedOrderIdAndStatusOrderByIdAsc(Long orderId, DigitalCodeStatus status);

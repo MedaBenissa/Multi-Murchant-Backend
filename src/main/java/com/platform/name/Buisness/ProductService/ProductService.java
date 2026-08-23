@@ -197,7 +197,13 @@ public class ProductService {
         MembershipEntity membership = requireMembership(merchantId, authProviderId);
         ensureCanManageProducts(membership);
         if (request == null) throw new IllegalArgumentException("Product details are required");
-        ProductEntity product = requireProduct(merchantId, productId);
+        boolean replaceAvailableDigitalCodes = Boolean.TRUE.equals(request.getReplaceAvailableDigitalCodes());
+        ProductEntity product = replaceAvailableDigitalCodes
+                ? productRepository.findAllByMerchantIdAndIdInForUpdate(merchantId, List.of(productId))
+                        .stream()
+                        .findFirst()
+                        .orElseThrow(() -> new ProductNotFoundException("Product not found"))
+                : requireProduct(merchantId, productId);
 
         if (request.getProductType() != null && request.getProductType() != product.getProductType()) {
             throw new IllegalArgumentException("Product type cannot be changed after the product is created");
@@ -275,8 +281,12 @@ public class ProductService {
         if (normalizedColors != null) product.setColors(normalizedColors);
 
         ProductEntity updatedProduct = productRepository.save(product);
-        if (product.getProductType() == ProductType.Digital && request.getDigitalCodes() != null) {
-            digitalInventoryService.addCodes(updatedProduct, request.getDigitalCodes());
+        if (product.getProductType() == ProductType.Digital) {
+            if (replaceAvailableDigitalCodes) {
+                digitalInventoryService.replaceAvailableCodes(updatedProduct, request.getDigitalCodes());
+            } else if (request.getDigitalCodes() != null) {
+                digitalInventoryService.addCodes(updatedProduct, request.getDigitalCodes());
+            }
         }
         return toProduct(updatedProduct);
     }

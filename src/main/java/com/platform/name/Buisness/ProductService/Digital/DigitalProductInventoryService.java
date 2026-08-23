@@ -71,6 +71,63 @@ public class DigitalProductInventoryService {
         return summary(product.getId());
     }
 
+    /**
+     * Rotates inventory without ever touching codes assigned to an order.
+     * Available and previously revoked codes are permanently removed; reserved
+     * and delivered rows remain as the audit trail and customer entitlement.
+     * The enclosing product lock prevents checkout from selecting a code while
+     * this replacement is in progress.
+     */
+    @Transactional
+    public InventorySummary replaceAvailableCodes(ProductEntity product, List<String> rawCodes) {
+        requireDigital(product);
+        List<String> codes = normalizeCodes(rawCodes);
+        if (codes.isEmpty()) {
+            throw new IllegalArgumentException("Add at least one replacement digital product code");
+        }
+
+        List<DigitalProductCodeEntity> replaceable = codeRepository.findReplaceableForUpdate(product.getId());
+        Set<String> retiredHashes = replaceable.stream()
+                .map(DigitalProductCodeEntity::getCodeHash)
+                .collect(Collectors.toSet());
+
+        Set<String> requestHashes = new HashSet<>();
+        List<DigitalProductCodeEntity> replacements = new ArrayList<>();
+        for (String code : codes) {
+            String hash = cipher.sha256(code);
+            if (!requestHashes.add(hash)
+                    || retiredHashes.contains(hash)
+                    || codeRepository.existsByMerchantIdAndCodeHash(product.getMerchantId(), hash)) {
+                throw new IllegalArgumentException("Duplicate digital product code detected");
+            }
+            replacements.add(DigitalProductCodeEntity.builder()
+                    .product(product)
+                    .merchantId(product.getMerchantId())
+                    .encryptedCode(cipher.encrypt(code, associatedData(product.getMerchantId(), product.getId(), hash)))
+                    .codeHash(hash)
+                    .codeHint(mask(code))
+                    .status(DigitalCodeStatus.Available)
+                    .build());
+        }
+
+        long retained = codeRepository.countByProduct_Id(product.getId()) - replaceable.size();
+        if (retained + replacements.size() > properties.getMaximumCodesPerProduct()) {
+            throw new IllegalArgumentException(
+                    "A digital product can contain at most " + properties.getMaximumCodesPerProduct() + " codes"
+            );
+        }
+
+        codeRepository.deleteAll(replaceable);
+        try {
+            codeRepository.saveAll(replacements);
+            product.setStockQuantity(Math.toIntExact(replacements.size()));
+            productRepository.save(product);
+        } catch (DataIntegrityViolationException exception) {
+            throw new IllegalArgumentException("Duplicate digital product code detected", exception);
+        }
+        return summary(product.getId());
+    }
+
     @Transactional(readOnly = true)
     public InventorySummary summary(Long productId) {
         return new InventorySummary(

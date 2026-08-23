@@ -320,4 +320,118 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
             @Param("startDate") LocalDate startDate,
             @Param("endDate") LocalDate endDate
     );
+
+    /**
+     * Platform-admin aggregate metrics. Keep this query independent from
+     * individual customer records and do not turn it into a merchant-by-
+     * merchant loop as the platform grows.
+     */
+    @Query(
+            value = """
+                SELECT
+                    (SELECT COUNT(*) FROM merchants) AS "merchantCount",
+                    (SELECT COUNT(*) FROM storefronts WHERE status = 'Published') AS "publishedStorefrontCount",
+                    (SELECT COUNT(*) FROM merchant_subscriptions WHERE status = 'Trialing') AS "trialingSubscriptionCount",
+                    (SELECT COUNT(*) FROM merchant_subscriptions WHERE status = 'Active') AS "activeSubscriptionCount",
+                    (SELECT COUNT(*) FROM merchant_subscriptions WHERE status = 'Expired') AS "expiredSubscriptionCount",
+                    (SELECT COUNT(*)
+                     FROM orders
+                     WHERE order_status <> 'Cancelled'
+                       AND created_at >= :sinceAt) AS "ordersLast30Days",
+                    (SELECT COUNT(*)
+                     FROM orders
+                     WHERE payment_status = 'AwaitingReview'
+                       AND order_status <> 'Cancelled') AS "awaitingPaymentReviewCount",
+                    (SELECT COUNT(*)
+                     FROM orders
+                     WHERE order_status IN ('Pending', 'Confirmed')) AS "openOrderCount"
+                """,
+            nativeQuery = true
+    )
+    PlatformOverviewSummaryProjection getPlatformOverviewSummary(@Param("sinceAt") Instant sinceAt);
+
+    /**
+     * Never aggregate revenue across currencies. Consumers must present each
+     * currency as a separate metric rather than adding incompatible amounts.
+     */
+    @Query(
+            value = """
+                SELECT
+                    COALESCE(merchant.currency_code, 'UNKNOWN') AS "currencyCode",
+                    COALESCE(SUM(source_order.subtotal), 0) AS "revenue"
+                FROM orders source_order
+                JOIN merchants merchant ON merchant.id = source_order.merchant_id
+                WHERE source_order.payment_status = 'Paid'
+                  AND source_order.order_status <> 'Cancelled'
+                  AND COALESCE(source_order.paid_at, source_order.created_at) >= :sinceAt
+                GROUP BY merchant.currency_code
+                ORDER BY merchant.currency_code ASC
+                """,
+            nativeQuery = true
+    )
+    List<PlatformRevenueByCurrencyProjection> getPlatformRevenueByCurrency(@Param("sinceAt") Instant sinceAt);
+
+    /**
+     * Bounded, paged operational overview for a platform administrator. The
+     * query exposes only merchant-level state and aggregate order counts.
+     */
+    @Query(
+            value = """
+                WITH order_metrics AS (
+                    SELECT
+                        source_order.merchant_id,
+                        COUNT(*) FILTER (
+                            WHERE source_order.order_status <> 'Cancelled'
+                              AND source_order.created_at >= :sinceAt
+                        ) AS orders_last_30_days,
+                        COUNT(*) FILTER (
+                            WHERE source_order.order_status <> 'Cancelled'
+                              AND source_order.payment_status = 'Paid'
+                              AND COALESCE(source_order.paid_at, source_order.created_at) >= :sinceAt
+                        ) AS paid_orders_last_30_days,
+                        COALESCE(SUM(source_order.subtotal) FILTER (
+                            WHERE source_order.order_status <> 'Cancelled'
+                              AND source_order.payment_status = 'Paid'
+                              AND COALESCE(source_order.paid_at, source_order.created_at) >= :sinceAt
+                        ), 0) AS paid_revenue_last_30_days,
+                        COUNT(*) FILTER (
+                            WHERE source_order.order_status <> 'Cancelled'
+                              AND source_order.payment_status = 'AwaitingReview'
+                        ) AS awaiting_payment_review_count,
+                        COUNT(*) FILTER (
+                            WHERE source_order.order_status IN ('Pending', 'Confirmed')
+                        ) AS open_order_count,
+                        MAX(source_order.created_at) AS last_order_at
+                    FROM orders source_order
+                    GROUP BY source_order.merchant_id
+                )
+                SELECT
+                    merchant.id AS "merchantId",
+                    merchant.name AS "merchantName",
+                    merchant.slug AS "slug",
+                    merchant.currency_code AS "currencyCode",
+                    merchant.merchant_status AS "merchantStatus",
+                    storefront.status AS "storefrontStatus",
+                    subscription.status AS "subscriptionStatus",
+                    subscription.trial_ends_at AS "trialEndsAt",
+                    subscription.current_period_ends_at AS "currentPeriodEndsAt",
+                    COALESCE(metrics.orders_last_30_days, 0) AS "ordersLast30Days",
+                    COALESCE(metrics.paid_orders_last_30_days, 0) AS "paidOrdersLast30Days",
+                    COALESCE(metrics.paid_revenue_last_30_days, 0) AS "paidRevenueLast30Days",
+                    COALESCE(metrics.awaiting_payment_review_count, 0) AS "awaitingPaymentReviewCount",
+                    COALESCE(metrics.open_order_count, 0) AS "openOrderCount",
+                    metrics.last_order_at AS "lastOrderAt"
+                FROM merchants merchant
+                LEFT JOIN storefronts storefront ON storefront.merchant_id = merchant.id
+                LEFT JOIN merchant_subscriptions subscription ON subscription.merchant_id = merchant.id
+                LEFT JOIN order_metrics metrics ON metrics.merchant_id = merchant.id
+                ORDER BY merchant.created_at DESC, merchant.id DESC
+                """,
+            countQuery = "SELECT COUNT(*) FROM merchants",
+            nativeQuery = true
+    )
+    Page<PlatformMerchantOverviewProjection> getPlatformMerchantOverview(
+            @Param("sinceAt") Instant sinceAt,
+            Pageable pageable
+    );
 }

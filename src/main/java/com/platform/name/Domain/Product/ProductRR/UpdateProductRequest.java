@@ -26,6 +26,11 @@ public class UpdateProductRequest {
     private DigitalDeliveryType digitalDeliveryType;
     private String digitalInstructions;
     private List<String> digitalCodes;
+    /**
+     * Replaces only codes that have never been reserved or delivered. This is
+     * deliberately opt-in so a normal product edit continues to append stock.
+     */
+    private Boolean replaceAvailableDigitalCodes;
     private BigDecimal widthCM;
     private BigDecimal heightCM;
     private BigDecimal lengthCM;
