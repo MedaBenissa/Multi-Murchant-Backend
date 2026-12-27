@@ -1,0 +1,2 @@
+// The HTTP API loads the shared application without worker modules.
+springBoot.mainClass = 'com.platform.name.NameApplication'
