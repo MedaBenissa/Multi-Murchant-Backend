@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Order notifications and downstream work v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "eventId",
+    "type",
+    "correlationId",
+    "data"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "correlationId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "type": {
+      "enum": [
+        "order.confirmed.v1",
+        "order.cancelled.v1",
+        "refund.succeeded.v1",
+        "refund.declined.v1"
+      ]
+    },
+    "data": {
+      "type": "object",
+      "required": [
+        "merchantId",
+        "orderId",
+        "amount",
+        "currency"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "merchantId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "orderId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "amount": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0,
+          "multipleOf": 0.01
+        },
+        "currency": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Z]{3}$"
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "type": {
+        "enum": [
+          "order.confirmed.v1",
+          "refund.succeeded.v1",
+          "refund.declined.v1"
+        ]
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "data": {
+        "properties": {
+          "amount": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

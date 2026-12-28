@@ -95,6 +95,7 @@ def main():
         assert order(capture, 2)[0] == 409
         order_id = settled(capture, "CONFIRMED")
         assert stock() == before-1
+        assert sql("orders", f"select count(*) from checkouts where request_key='{capture}' and due is null") == "1"
         pending = sql("orders", f"select count(*) from event_outbox where correlation_id='{capture}' and sent_at is null")
         assert pending == "3", pending
         compose("restart", "orders")

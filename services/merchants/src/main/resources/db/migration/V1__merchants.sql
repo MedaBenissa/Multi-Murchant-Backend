@@ -5,4 +5,3 @@ CREATE TABLE merchants (
     currency text NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
     active boolean NOT NULL DEFAULT true
 );
-INSERT INTO merchants(slug,name,currency) VALUES ('demo','Demo shop','EUR'), ('second','Second shop','EUR');

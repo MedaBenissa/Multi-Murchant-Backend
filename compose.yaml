@@ -64,6 +64,7 @@ services:
     build:
       context: .
       args: {SERVICE: merchants}
+    environment: {SPRING_FLYWAY_LOCATIONS: 'classpath:db/migration,classpath:db/shared,classpath:db/demo'}
     depends_on:
       db: {condition: service_healthy}
     ports: ["127.0.0.1:18082:8080"]
@@ -73,6 +74,7 @@ services:
     build:
       context: .
       args: {SERVICE: catalog}
+    environment: {SPRING_FLYWAY_LOCATIONS: 'classpath:db/migration,classpath:db/shared,classpath:db/demo'}
     depends_on:
       db: {condition: service_healthy}
     ports: ["127.0.0.1:18083:8080"]

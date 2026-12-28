@@ -6,8 +6,6 @@ CREATE TABLE products (
     stock integer NOT NULL CHECK (stock>=0)
 );
 CREATE INDEX product_store ON products(merchant_id,id);
-INSERT INTO products(merchant_id,name,price,stock) VALUES
-    (1,'Headphones',100.00,1000),(1,'Cable',5.50,1000),(2,'Travel case',15.00,1000);
 CREATE TABLE reservations (
     id uuid PRIMARY KEY,
     merchant_id bigint NOT NULL,
