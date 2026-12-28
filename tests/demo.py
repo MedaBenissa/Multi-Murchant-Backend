@@ -1,6 +1,7 @@
 """End-to-end acceptance suite. Only run against a disposable local Compose stack."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import subprocess as sp
 import time
 from urllib.request import Request, urlopen
@@ -179,7 +180,36 @@ def main():
         list(pool.map(lambda k: order(k, product=pid), ids))
     wait("one sale", lambda: {status(k)["state"] for k in ids} == {"CONFIRMED","CANCELLED"})
     assert sql("catalog", f"select stock from products where id={int(pid)}") == "0"
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        check_dead_letters_and_recovery()
     print("PASS: seven services, outage, replay, refund cap, reconciliation, crash and stock race",flush=True)
+
+
+def check_dead_letters_and_recovery():
+    print("7. Verify retries, manual reconciliation and dead-letter routing", flush=True)
+    # Force one unsupported contract through an isolated CI stack, never a user's local mailbox.
+    bad = key()
+    payload = json.dumps(dict(eventId=bad, type="unsupported.v2", correlationId=bad,
+                              data={"merchantId":1, "orderId":1}))
+    sql("orders", f"""insert into event_outbox(event_id,target,correlation_id,payload)
+        values ('{bad}','notifications','{bad}','{payload}')""")
+    mode("down")
+    review = key()
+    order(review)
+    wait("provider lookup", lambda: sql("payments",
+        f"select state from operations where operation_id='{review}' and claim is null") == "UNKNOWN")
+    sql("payments", f"update operations set attempts=11,next_attempt=now() where operation_id='{review}'")
+    settled(review,"REVIEW")
+    assert sql("catalog",f"select state from reservations where id='{review}'") == "LOCKED"
+    mode("success")
+    auth = compose("exec","-T","orders","cat","/keys/payments")
+    path = "/internal/v1/operations/1/" + review + "/reconcile"
+    assert api("payments",path,token=auth,method="PUT")[0] == 202
+    wait("manual payment lookup", lambda: sql("payments",
+        f"select state from operations where operation_id='{review}'") == "SUCCEEDED")
+    settled(review,"CONFIRMED")
+    wait("dead letter",lambda: api("notifications","/api/v1/monitor")[1]["deadLetters"] == 1)
+    assert sql("notifications",f"select count(*) from event_inbox where event_id='{bad}'") == "0"
 
 
 if __name__ == "__main__":

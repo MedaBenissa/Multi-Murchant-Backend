@@ -25,7 +25,7 @@ class PaymentApi {
     @ResponseStatus(HttpStatus.ACCEPTED)
     void reconcile(@PathVariable long merchant,@PathVariable UUID key) {
         if (db.update("""
-                update operations set state='UNKNOWN',next_attempt=now()
+                update operations set state='UNKNOWN',attempts=1,next_attempt=now()
                 where merchant_id=? and operation_id=? and state='REVIEW'
                 """,merchant,key)==0) throw new ResponseStatusException(HttpStatus.CONFLICT);
     }
