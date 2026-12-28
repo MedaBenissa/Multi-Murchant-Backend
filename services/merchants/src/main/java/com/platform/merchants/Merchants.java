@@ -31,6 +31,12 @@ class Merchants {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
     }
 
+    @GetMapping("/internal/v1/stores/{slug}")
+    Map<String,Object> bySlug(@PathVariable String slug) {
+        return db.queryForList("select id,slug,name,currency from merchants where slug=? and active",slug)
+                .stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+    }
+
     @PostMapping("/api/v1/merchants")
     @ResponseStatus(HttpStatus.CREATED)
     @Transactional

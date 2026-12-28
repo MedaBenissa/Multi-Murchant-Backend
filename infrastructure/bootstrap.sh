@@ -22,3 +22,5 @@ cp /keys/provider/token /keys/payments/provider
 for target in merchants payments catalog; do
     cp "/keys/$target/inbound" "/keys/orders/$target"
 done
+
+cp /keys/orders/inbound /keys/shipping/orders

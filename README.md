@@ -1,91 +1,86 @@
 # Multi-Merchant Platform
 
-Seven Java 26 and Spring Boot 4.1 microservices in one Gradle repository. Place an order,
-race two refunds against the same capture, stop RabbitMQ and watch the original events arrive
-after recovery. Each service owns a separate PostgreSQL database and login.
+A checkout system for independent online shops. Each shop has its own catalog and stock.
+Customers can browse a React storefront, place an order and return from Stripe Checkout to
+check its status. Seven Java 26 and Spring Boot 4.1 services coordinate the work through
+HTTP, PostgreSQL and RabbitMQ.
 
-[API and event contracts](contracts/api-v1.md) · [Failure demo](tests/demo.py) ·
-[Migration and review guide](docs/migration.md)
+The project focuses on three failure cases. Two buyers want the last item, a payment
+succeeds but its response gets lost, or RabbitMQ stops during checkout. Each case has a
+repeatable test.
 
-## Run locally
+[Storefront source](https://github.com/MedaBenissa/Multi-Merchant-Frontend/tree/407f0b1233fa26912903de86e2c048b4af9d475c) · [API and events](contracts/api-v1.md) · [Provider setup](docs/integrations.md) · [Migration guide](docs/migration.md)
 
-From the repository root with Docker Compose v2 and Linux containers, run
+## Run the shop locally
+
+With Docker Compose v2 and Linux containers, run this from the repository root.
 
 ```sh
 docker compose up --build
 ```
 
-The first build downloads the JDK images and Gradle dependencies. The stack generates credentials
-in named volumes and seeds two shops. Ports bind only to localhost. Local tests and demos use
-a payment simulator, local shipment records, an ERP journal and a test mailbox. No live accounts,
-card numbers or external emails are involved.
+The first build downloads a pinned revision of the React frontend, Java and Node dependencies
+and container images. Compose generates local credentials, creates the databases and seeds
+two shops on fresh volumes. No provider account is required.
 
-The demo operator token grants access to all test shops. Keep it private.
+1. Open [Demo shop](http://localhost:8080/store/demo/products) or [Second shop](http://localhost:8080/store/second/products).
+2. Pick a product, add it to the cart and check out with fictional delivery details.
+3. The default simulator completes the payment locally. In Stripe test mode, follow the
+   hosted checkout link and return to the same tab. The shop checks the saved order.
+4. Stop with `docker compose down`. Named volumes retain orders, credentials and stock.
 
-### Repeat the failure demonstration
+### What is connected
 
-In a second terminal run `python tests/demo.py` (or `python3 tests/demo.py`).
-Use a disposable stack. The script creates orders, temporarily changes provider behavior and
-stops containers. It checks all three pending deliveries for a confirmed order, restarts Orders,
-brings RabbitMQ back, and checks inbox records and downstream effects by event ID. It also
-forces a replay, races refunds, tests a lost payment response, kills Orders during an uncertain
-payment, expires a hold and races two buyers for the last unit.
+| Component | Default demo | Optional connection |
+|---|---|---|
+| Storefront | React product pages, cart and physical checkout | Stripe-hosted card entry in test mode |
+| Payments | Deterministic simulator for outages, declines and lost replies | Stripe Checkout Sessions and partial refunds |
+| ERP | Local invoice and credit records | Export a confirmed order as an ERPNext draft Sales Order |
+| Shipping | Local shipment and dispatch records | Create a Darb Assabil contact and shipment, then query tracking |
+| Notifications | Local mailbox | No external email delivery |
 
-Stop with `docker compose down`. Named volumes retain data. Use a different Compose project
-name for a clean run, keeping the same project name for the demo commands.
+[Configure Stripe, ERPNext and Darb Assabil](docs/integrations.md). Partner exports require
+an explicit, authenticated request. A simulated order cannot trigger an external shipment
+by itself. The delivery fee is separate from the product total.
 
-## Stored HTTP responses and safe retries
-
-For each new order or refund, the client generates a UUID and sends it as the
-`Idempotency-Key`. Orders saves the first HTTP status code and JSON receipt
-(`id`, `operationId`, `state`) in PostgreSQL alongside the key and a hash of the request.
-
-Suppose checkout saves a `202 Accepted` receipt with state `PAYMENT_PENDING`, but the
-connection drops before the buyer receives it. The payment then succeeds and the order
-is confirmed.
-
-| Client action | Result |
-|---|---|
-| Retry the same POST with the same key and body | The original `202 Accepted` and `PAYMENT_PENDING` receipt. No second order is created. |
-| Call `GET /api/v1/operations/{uuid}` with that key | The current state, now `CONFIRMED`. |
-| Retry with the same key but a different quantity | `409 Conflict`. The original order stays unchanged. |
-
-If identical requests arrive together, the first receipt saved wins. Use a fresh key for
-each new purchase or refund. See the [API contract](contracts/api-v1.md) for request formats.
+This is a local portfolio demo. It uses a default storefront layout and supports simple
+physical products. The original Clerk dashboard, custom themes, variants, digital delivery,
+subscriptions and EzonePay screens use the [earlier application](docs/migration.md).
+The operator token grants access across shops. Keep the stack on localhost and use test data.
 
 ## Architecture
 
-Solid arrows are synchronous HTTP. Dashed arrows show asynchronous delivery via RabbitMQ.
-Each service has an embedded Java messaging worker. The shared [runtime](libraries/runtime)
-contains transport, authentication and monitoring code. Business logic stays in the owning service.
+Solid arrows are HTTP calls. Dashed arrows are asynchronous deliveries through RabbitMQ.
+The storefront proxy exposes only public shop routes. Each service owns a separate database
+and login on one PostgreSQL server. That keeps local setup small but shares a failure domain.
 
 ```mermaid
 flowchart TD
-    Buyer["Storefront client"] -->|"Place order · check status"| Orders["Orders · saga coordinator"]
-    Orders -->|"Check shop and currency"| Merchant["Merchants"]
-    Orders -->|"Reserve, lock, confirm or release"| Stock["Catalog and Inventory"]
-    Orders -->|"Capture, refund or look up"| Payments["Payments"]
+    Shop["React storefront"] -->|"Browse and check out"| Orders["Orders"]
+    Orders -->|"Resolve shop"| Merchant["Merchants"]
+    Orders -->|"Price and reserve basket"| Catalog["Catalog and Inventory"]
+    Orders -->|"Capture, look up or refund"| Payments["Payments"]
+    Payments -->|"Test mode"| Stripe["Stripe Checkout"]
+    Shop -->|"Hosted card entry"| Stripe
     Payments -.->|"Payment outcome"| Broker["RabbitMQ"]
-    Broker -.->|"Wake pending saga"| Orders
+    Broker -.->|"Resume checkout"| Orders
     Orders -.->|"Order and refund events"| Broker
-    Broker -.->|"Confirmed orders"| Shipping["Shipping"]
-    Broker -.->|"Invoices and credits"| ERP["ERP"]
-    Broker -.->|"Mailbox deliveries"| Notify["Notifications"]
+    Broker -.-> Shipping["Shipping"]
+    Broker -.-> ERP["ERP"]
+    Broker -.-> Notify["Notifications"]
+    Shipping -->|"Requested shipment"| Darb["Darb Assabil"]
+    ERP -->|"Requested draft"| Next["ERPNext"]
 ```
 
-| Service | Port | Data it owns |
+| Service | Local port | Owns |
 |---|---:|---|
-| [Orders](services/orders) | 18081 | Checkout and refund workflows, client keys, receipts and recovery leases |
+| [Orders](services/orders) | 18081 | Public checkout, delivery details, receipts and recovery |
 | [Merchants](services/merchants) | 18082 | Shop identity, availability and currency |
-| [Catalog and Inventory](services/catalog) | 18083 | Products, prices, balances and expiring reservations |
-| [Payments](services/payments) | 18084 | Financial operations, provider references, balances and reconciliation |
-| [Shipping](services/shipping) | 18085 | Shipment and dispatch status per order |
-| [ERP](services/erp) | 18086 | Invoices and credit entries keyed by operation |
+| [Catalog and Inventory](services/catalog) | 18083 | Prices, stock, item snapshots and reservations |
+| [Payments](services/payments) | 18084 | Financial operations, provider references and reconciliation |
+| [Shipping](services/shipping) | 18085 | Shipments and carrier references |
+| [ERP](services/erp) | 18086 | Invoices, credits and ERPNext document references |
 | [Notifications](services/notifications) | 18087 | Local email records |
-
-Catalog and inventory share one transaction so price and stock agree. Orders keeps the
-checkout snapshot and references IDs from other services. Applications never join another
-service's tables. One PostgreSQL server keeps the local footprint small and shares a failure domain.
 
 ## How checkout recovers
 
@@ -96,64 +91,77 @@ stateDiagram-v2
     PENDING --> CANCELLED: Shop or stock unavailable
     RESERVED --> CANCELLED: Hold expired
     RESERVED --> PAYMENT_PENDING: Hold locked
-    PAYMENT_PENDING --> REVIEW: Unresolved after 12 attempts
+    PAYMENT_PENDING --> REVIEW: Unresolved payment
     REVIEW --> PAID: Verified capture
     REVIEW --> RELEASING: Verified decline
     PAYMENT_PENDING --> PAID: Capture confirmed
-    PAYMENT_PENDING --> RELEASING: Declined
+    PAYMENT_PENDING --> RELEASING: Declined or expired unpaid
     PAID --> CONFIRMED: Inventory committed
     RELEASING --> CANCELLED: Inventory released
 ```
 
-1. **Accept once.** Orders stores a client UUID, request hash and workflow. The first receipt
-   committed for the key wins concurrent races. A changed request returns 409.
-2. **Reserve atomically.** Catalog groups repeated lines, locks products in ID order, checks
-   every balance and batches the updates. An unclaimed hold expires after five minutes.
-   Locking the hold before the payment call prevents expiry while funds are uncertain.
-3. **Collect payment.** Orders checks the operation ID and issues a capture only when absent.
-   Payments stores UNKNOWN before provider I/O. A lost reply triggers a lookup with the original
-   reference. Only an authoritative ABSENT permits re-submission with the same key.
-4. **Finish or compensate.** A verified decline releases stock. A successful capture commits
-   inventory. If confirmation is unavailable, the PAID workflow retries that step. A separate
-   refund uses its own UUID and locks the successful capture. All non-declined refunds count
-   toward the cap, including unresolved requests. Refunds never automatically restock goods.
-5. **Notify after commit.** Orders writes terminal state and one outbox row per destination in
-   one transaction. Workers claim due rows with SKIP LOCKED, publish persistent messages with
-   mandatory routing and wait for confirms. A crash can cause another delivery. Consumers commit
-   their inbox and business changes together before acknowledging. Retries wait 2, 8 and 30
-   seconds and then move to the destination's dead-letter queue.
+1. **Accept once.** Orders saves the request before calling another service. A worker
+   resumes unfinished steps after a crash. A claim expires after 25 seconds, and a late
+   worker cannot overwrite a newer claim.
+2. **Reserve stock.** Catalog groups repeated items, locks products in ID order, checks
+   every balance and batches the updates. Keeping prices and stock together lets Catalog
+   save the exact basket in one transaction. Unclaimed holds expire after five minutes.
+3. **Resolve payment.** Orders locks the reservation before requesting payment. Payments
+   saves `UNKNOWN` before contacting the provider. A timeout keeps the stock locked while
+   Payments checks the original operation. Returning from Stripe does not confirm payment.
+4. **Finish or compensate.** A verified decline releases stock. A paid order retries
+   inventory confirmation if Catalog is down. Refunds have separate keys. Pending refunds
+   count against the captured amount, and a refund does not automatically restock an item.
+5. **Notify after commit.** Orders commits the final state and an outbox row per destination
+   in one transaction. [Workers](libraries/runtime/src/main/java/com/platform/shared/Delivery.java)
+   claim rows with `SKIP LOCKED`, send persistent messages and wait for publisher confirms.
+   Consumers commit their inbox entry and business change before acknowledging. Retries wait
+   2, 8 and 30 seconds before a failed message goes to the dead-letter queue.
 
-No database transaction spans a remote HTTP request. The saga uses expiring claims and conditional
-updates so a late worker cannot overwrite a more recent claim. A broker notification can speed
-up recovery. A scheduled lookup also runs when the broker is unavailable.
+### Stored HTTP responses and safe retries
 
-## When dependencies fail
+The client generates one UUID per order or refund. Orders stores the first HTTP status and
+JSON receipt alongside that key and a hash of the request. If two identical requests race,
+the first saved receipt wins.
 
-| Failure | Customer-visible result | Recovery |
+Suppose the server saves a `202 Accepted` receipt while payment is pending. The connection
+drops, then the payment succeeds.
+
+| Client action | Result |
+|---|---|
+| Repeat the POST with the original key and body | The same `202` receipt and `PAYMENT_PENDING`, with no new order |
+| Read the operation using GET | The current state, now `CONFIRMED` |
+| Reuse the key with a different quantity | `409 Conflict` |
+
+The storefront keeps a separate private receipt token for status checks. The
+[API contract](contracts/api-v1.md) also documents the operator endpoints.
+
+## Failure scenarios
+
+| Failure | Customer sees | Recovery |
 |---|---|---|
-| Orders or its database unavailable | No dependable receipt | Retry with the original UUID |
-| Merchants or Catalog unreachable | Pending | Resume the saved step after backoff |
-| Stock unavailable | Cancelled | No charge submitted |
-| Payments or provider times out | Pending, then review if unresolved | Retain stock and reconcile the original reference |
-| Confirmed decline | Cancelled once stock returns | Retry release idempotently |
-| RabbitMQ offline | Checkout can complete | Unsent events accumulate and drain on recovery |
-| Shipping, ERP or Notifications offline | Downstream records appear later | Durable queues retain work, inspect dead letters for failed handlers |
+| Orders or its database unavailable | No reliable receipt | Retry with the saved key and body |
+| Merchants or Catalog down | Store unavailable or accepted order pending | Retry loading or resume the saved step |
+| Last item already reserved | Cancelled | No charge submitted |
+| Payment response lost | Pending or under review | Reconcile before releasing stock or refunding |
+| RabbitMQ offline | Checkout can complete | Outbox workers drain the backlog after recovery |
+| Shipping, ERP or Notifications offline | Downstream records appear later | Durable queues retain the work |
+| Partner export interrupted | Order stays confirmed | Inspect the export before attempting another write |
 
-Check `GET /actuator/health`, authenticated `GET /api/v1/monitor` on each port and
-`GET /api/v1/sagas` on Orders. Use `docker compose logs -f orders payments` to follow an
-operation UUID. Each dependency has an independent Resilience4j circuit. A single half-open probe checks
-recovery. [Orders policies](services/orders/src/main/resources/application.yml) configure
-Merchants (75% of 4), Catalog (100% of 3) and Payments (50% of 6, minimum 4 calls).
-The [provider](services/payments/src/main/resources/application.yml) uses 75% of 4 with a
-minimum of 3 calls. [RabbitMQ](libraries/runtime/src/main/resources/runtime.properties) uses
-three consecutive failures. Catalog waits three seconds before probing, the others five.
-Database access failures do not count as broker failures. Inspect Micrometer state at
-`GET /actuator/metrics/resilience4j.circuitbreaker.state` with that service's internal token. Never force a pending payment to success.
-The [runbook](docs/migration.md) covers manual reconciliation and demo limits.
+Use `GET /actuator/health`, authenticated `GET /api/v1/monitor` and Orders'
+`GET /api/v1/sagas`. Follow an operation UUID in `docker compose logs -f orders payments`.
+The [shared runtime](libraries/runtime) exposes Resilience4j circuit states through
+`/actuator/metrics/resilience4j.circuitbreaker.state` with the internal service token.
 
-## Verification
+## Verify the failure cases
 
-Run `./gradlew test bootJar` (Windows `.\gradlew.bat test bootJar`) with JDK 26.
-CI runs the additional PostgreSQL ledger suite, synthetic data import, Docker failure demo and
-CodeQL. The [build](build.gradle) produces one executable JAR per service. No query-count or
-latency improvements are claimed without benchmarks.
+On a disposable simulator stack, run `python tests/demo.py` in another terminal. The
+script stops RabbitMQ, submits duplicate orders and restarts Orders. It verifies all
+three deliveries after recovery and forces a replay to check for duplicate effects.
+It also races refunds, simulates a lost payment response, kills Orders during an
+uncertain payment and races two buyers for the final unit.
+
+Run `./gradlew test bootJar` with JDK 26 for the Java suite. [CI](.github/workflows/backend-ci.yml)
+also exercises the PostgreSQL ledger, synthetic data import, dead-letter handling,
+circuit recovery and [browser checkout](tests/storefront.py). Provider contract tests
+use fixtures. They do not access external merchant accounts or measure throughput.

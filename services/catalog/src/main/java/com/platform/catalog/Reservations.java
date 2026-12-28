@@ -19,7 +19,7 @@ class Reservations {
 
     record Line(long productId,int quantity) {}
     record Request(long merchantId,List<Line> items) {}
-    record Hold(String state,BigDecimal total) {}
+    record Hold(String state,BigDecimal total,String snapshot) {}
 
     static SortedMap<Long,Integer> combine(Request request) {
         if (request.merchantId<=0 || request.items==null || request.items.isEmpty() || request.items.size()>50)
@@ -44,26 +44,30 @@ class Reservations {
             var row=previous.getFirst();
             if (!row.get("merchant_id").equals(request.merchantId) || !canonical.equals(row.get("lines")))
                 throw new ResponseStatusException(HttpStatus.CONFLICT);
-            return new Hold((String)row.get("state"),(BigDecimal)row.get("total"));
+            return new Hold((String)row.get("state"),(BigDecimal)row.get("total"),(String)row.get("snapshot"));
         }
         // Every basket acquires product locks in the same order. Check ALL balances before the batch.
         var args=new ArrayList<Object>();
         args.add(request.merchantId);
         args.addAll(items.keySet());
         String placeholders=String.join(",", Collections.nCopies(items.size(),"?"));
-        var products=db.queryForList("select id,price,stock from products where merchant_id=? and id in ("
+        var products=db.queryForList("select id,name,price,stock from products where merchant_id=? and id in ("
                 +placeholders+") order by id for update",args.toArray());
         if (products.size()!=items.size()) throw new ResponseStatusException(HttpStatus.CONFLICT);
+        var lines = new ArrayList<Map<String,Object>>();
         BigDecimal total=BigDecimal.ZERO;
         for (var product:products) {
             int quantity=items.get((long)product.get("id"));
             if ((int)product.get("stock")<quantity) throw new ResponseStatusException(HttpStatus.CONFLICT);
+            lines.add(Map.of("productId",product.get("id"),"name",product.get("name"),
+                    "price",product.get("price"),"quantity",quantity));
             total=total.add(((BigDecimal)product.get("price")).multiply(BigDecimal.valueOf(quantity)));
         }
+        String snapshot = json.writeValueAsString(lines);
         changeStock(items,-1);
-        db.update("insert into reservations(id,merchant_id,state,total,lines) values (?,?,'HELD',?,?)",
-                id,request.merchantId,total,canonical);
-        return new Hold("HELD",total);
+        db.update("insert into reservations(id,merchant_id,state,total,lines,snapshot) values (?,?,'HELD',?,?,?)",
+                id,request.merchantId,total,canonical,snapshot);
+        return new Hold("HELD",total,snapshot);
     }
 
     private void changeStock(SortedMap<Long,Integer> basket,int direction) {
@@ -87,7 +91,7 @@ class Reservations {
             }
             db.update("update reservations set state=? where id=?",next,id);
         }
-        return new Hold(next,(BigDecimal)row.get("total"));
+        return new Hold(next,(BigDecimal)row.get("total"),(String)row.get("snapshot"));
     }
 
     static String next(String state,String action,boolean expired) {

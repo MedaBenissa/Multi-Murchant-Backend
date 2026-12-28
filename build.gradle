@@ -15,7 +15,10 @@ subprojects {
         testImplementation 'org.springframework.boot:spring-boot-starter-test'
         testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     }
-    tasks.named('test') { useJUnitPlatform() }
+    tasks.named('test') {
+        useJUnitPlatform()
+        testLogging { exceptionFormat = 'full' }
+    }
     tasks.withType(JavaCompile).configureEach { options.compilerArgs.add('-parameters') }
 }
 

@@ -13,6 +13,7 @@ class Erp implements EventHandler {
 
     @Override public void accept(JsonNode body) {
         var event=OrderEvent.read(body);
+        ExportJournal.record(db,event,body.path("data").path("items"));
         // A credit may arrive before the invoice. Preserve both under their independent operation IDs.
         db.update("""
                 insert into entries(operation,merchant_id,order_id,document_type,amount,currency)

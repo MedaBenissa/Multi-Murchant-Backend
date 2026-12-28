@@ -45,7 +45,8 @@ class PaymentApi {
     Map<String,Object> status(@PathVariable long merchant,
                               @PathVariable UUID key) {
         return db.queryForList("""
-                select operation_id, state, amount,currency,kind,attempts from operations
+                select operation_id, state, amount,currency,kind,attempts,provider,
+                    case when state='UNKNOWN' and provider='stripe' then checkout_url end as checkout_url from operations
                 where merchant_id=? and operation_id=?
                 """, merchant, key).stream().findFirst()
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));

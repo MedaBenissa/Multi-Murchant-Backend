@@ -18,6 +18,11 @@ with tempfile.TemporaryDirectory() as env:
 try:
     sp.run(["docker", "compose", "up", "--build", "-d"], check=True)
     sp.run(["python3", "tests/demo.py"], check=True)
+    with tempfile.TemporaryDirectory() as env:
+        sp.run(["python3","-m","venv",env],check=True)
+        python=env+"/bin/python"
+        sp.run([python,"-m","pip","install","playwright==1.56.0"],check=True)
+        sp.run([python,"tests/storefront.py"],check=True)
 except sp.CalledProcessError:
     sp.run(["docker", "compose", "logs", "--tail", "60"])
     raise

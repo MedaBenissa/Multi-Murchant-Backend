@@ -48,6 +48,10 @@ class CheckoutApi {
 
     @PostMapping("/orders")
     ResponseEntity<String> checkout(@RequestHeader("Idempotency-Key") String key, @RequestBody Basket basket) {
+        return place(key,basket,null,null,null);
+    }
+
+    ResponseEntity<String> place(String key, Basket basket, String slug, String tokenHash, String delivery) {
         if (basket.merchantId<=0 || basket.items==null || basket.items.isEmpty() || basket.items.size()>50)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         Map<Long,Integer> totals=new HashMap<>();
@@ -57,11 +61,12 @@ class CheckoutApi {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         UUID id=uuid(key);
         String payload=json.writeValueAsString(basket);
-        String fingerprint=hash("order/"+payload);
+        String fingerprint=slug==null ? hash("order/"+payload)
+                : hash("shop/"+slug+"/"+tokenHash+"/"+payload+"/"+delivery);
         db.update("""
-                insert into checkouts(request_key,request_hash,merchant_id,capture_key,basket,state)
-                values (?,?,?,?,?,'PENDING') on conflict (request_key) do nothing
-                """,id,fingerprint,basket.merchantId,id,payload);
+                insert into checkouts(request_key,request_hash,merchant_id,capture_key,basket,state,shop_slug,token_hash,delivery)
+                values (?,?,?,?,?,'PENDING',?,?,?) on conflict (request_key) do nothing
+                """,id,fingerprint,basket.merchantId,id,payload,slug,tokenHash,delivery);
         return respond(id,fingerprint);
     }
 

@@ -17,6 +17,7 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 class ProviderWorker {
     private final Ledger ledger;
+    private final StripeCheckout stripe;
     private final ObjectMapper json;
     private final String base;
     private final String token;
@@ -24,10 +25,11 @@ class ProviderWorker {
     private final CircuitBreaker breaker;
     private static final Logger log = LoggerFactory.getLogger(ProviderWorker.class);
 
-    ProviderWorker(CircuitBreakerRegistry registry, Ledger ledger, ObjectMapper json, @Value("${PROVIDER_URL}") String base,
+    ProviderWorker(StripeCheckout stripe, CircuitBreakerRegistry registry, Ledger ledger, ObjectMapper json, @Value("${PROVIDER_URL}") String base,
                    @Value("${PROVIDER_TOKEN}") String token) {
         this.breaker = registry.circuitBreaker("provider");
         this.ledger = ledger;
+        this.stripe = stripe;
         this.json = json;
         this.base = base;
         if (token.length() < 32) throw new IllegalStateException("Provider credential required");
@@ -49,7 +51,9 @@ class ProviderWorker {
         String result = "UNKNOWN";
         try (var ignored = MDC.putCloseable("correlationId", work.operation().correlationId().toString())) {
             try {
-                if (work.attempts() == 1) result = call(work.operation(), false);
+                if ("stripe".equals(work.provider())) result = stripe.process(work);
+                else if (stripe.enabled()) result = "REVIEW";
+                else if (work.attempts() == 1) result = call(work.operation(), false);
                 else {
                     // Only the fake's durable, authoritative ABSENT permits resubmission.
                     String lookup = call(work.operation(), true);
@@ -59,6 +63,11 @@ class ProviderWorker {
                 Thread.currentThread().interrupt();
             } catch (Exception unavailable) {
                 log.warn("Provider response unresolved for {}", work.operation().operationId());
+            }
+            // An open hosted session is healthy and may last an hour.
+            if ("WAITING".equals(result)) {
+                ledger.waitForBuyer(work);
+                return;
             }
             if ("UNKNOWN".equals(result) && work.attempts() >= 12) result = "REVIEW";
             ledger.finish(work, result, Resilience.delay(work.attempts()));
