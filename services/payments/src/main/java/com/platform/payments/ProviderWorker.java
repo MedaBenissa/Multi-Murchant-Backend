@@ -4,6 +4,7 @@ import java.net.URI;
 import java.net.http.*;
 import com.platform.shared.Resilience;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.*;
