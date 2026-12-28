@@ -25,6 +25,7 @@ class ProviderWorker {
         this.ledger = ledger;
         this.json = json;
         this.base = base;
+        if (token.length() < 32) throw new IllegalStateException("Provider credential required");
         this.token = token;
     }
 

@@ -1,5 +1,6 @@
 """Run against the isolated local Compose project. Never prints access tokens."""
 import json
+import os
 import subprocess
 import time
 import uuid
@@ -58,6 +59,9 @@ def stock():
 def main():
     wait(lambda: urlopen(URL+"/actuator/health",timeout=3).status == 200)
     wait(lambda: sql("payments","select count(*) from operations") != "")
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        compose("-f","compose.yaml","-f","tests/ci-import.yaml","run","--build","--rm","import-check")
+        assert sql("payments","select count(*) from platform_billing_settings") == "1"
     key = str(uuid.uuid4())
     provider("timeout")
     before = stock()
@@ -101,6 +105,11 @@ def main():
     assert state(pending) == "PENDING" and stock() == before-2
     provider("success")
     wait(lambda: state(pending) == "SUCCEEDED")
+    for command in (key,declined,pending):
+        for sender,receiver in (("commerce","payments"),("payments","commerce")):
+            event_id = str(uuid.UUID(sql(sender,f"select event_id from payment_outbox where correlation_id='{command}'")))
+            wait(lambda: sql(receiver,f"select count(*) from payment_inbox where event_id='{event_id}'") == "1")
+            wait(lambda: sql(sender,f"select count(*) from payment_outbox where event_id='{event_id}' and sent_at is null") == "0")
     print("PASS: persisted event, replay, timeout, decline, dependency recovery",flush=True)
 
 

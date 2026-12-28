@@ -50,6 +50,7 @@ public interface ProductRepository extends JpaRepository<ProductEntity, Long> {
     FROM ProductEntity product
     WHERE product.merchantId = :merchantId
       AND product.id IN :productIds
+            ORDER BY product.id
 """)
     List<ProductEntity> findAllByMerchantIdAndIdInForUpdate(@Param("merchantId") Long merchantId, @Param("productIds") Collection<Long> productIds);
 

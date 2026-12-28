@@ -34,7 +34,8 @@ public class PaymentBridge {
                             UUID captureId, BigDecimal amount, String currency, UUID correlationId) {}
     public record Outcome(UUID eventId, String type, Operation operation, String state, BigDecimal refunded) {}
 
-    static UUID uuid(String key) {
+    public static UUID uuid(String key) {
+        if (key == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         try {
             UUID id = UUID.fromString(key);
             if (id.toString().equals(key)) return id;
@@ -95,7 +96,18 @@ public class PaymentBridge {
                 replay(merchant,capture.toString()).currency(),refund));
     }
 
+    public void subscription(long merchant, long billingId, UUID key, BigDecimal amount, String currency) {
+        enqueue(new Operation(merchant,key,"CAPTURE","SUBSCRIPTION",billingId,key,amount,currency,key));
+    }
+
+    public boolean firstDelivery(UUID id) {
+        return db.update("insert into payment_inbox(event_id) values (?) on conflict do nothing",id) == 1;
+    }
+
     private void enqueue(Operation operation) {
+        if (db.update("""
+                insert into submitted_payment_keys(merchant_id,operation_id) values (?,?) on conflict do nothing
+                """,operation.merchantId(),operation.operationId()) != 1) throw conflict();
         UUID event = UUID.randomUUID();
         db.update("insert into payment_outbox(event_id,correlation_id,payload) values (?,?,?)",event,
                 operation.correlationId(), json.writeValueAsString(Map.of("eventId",event,
@@ -107,7 +119,7 @@ public class PaymentBridge {
         if (!"payment.outcome.v1".equals(outcome.type()) || !"ORDER".equals(op.subject())
                 || !Set.of("SUCCEEDED","DECLINED","REVIEW").contains(outcome.state())
                 || order.getPaymentMethod() != PaymentMethod.EzonePay) throw conflict();
-        if (db.update("insert into payment_inbox(event_id) values (?) on conflict do nothing",outcome.eventId()) == 0)
+        if (!firstDelivery(outcome.eventId()))
             return false;
         var original = replay(op.merchantId(),op.captureId().toString());
         if (original.id() != op.subjectId() || !original.currency().equals(op.currency())) throw conflict();

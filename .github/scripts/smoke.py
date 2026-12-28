@@ -82,6 +82,8 @@ if __name__ == "__main__":
                                 PGUSER=os.environ["SPRING_DATASOURCE_USERNAME"],
                                 PGPASSWORD=os.environ["SPRING_DATASOURCE_PASSWORD"]))
 
+        os.environ["COMPOSE_PROJECT_NAME"] = "payments-ci-" + os.environ["GITHUB_RUN_ID"]
+        subprocess.run(["python3","tests/test_fake_provider.py"],check=True)
         try:
             subprocess.run(["docker", "compose","up","--build","-d"], check=True)
             subprocess.run(["python3","tests/payments_demo.py"],check=True)

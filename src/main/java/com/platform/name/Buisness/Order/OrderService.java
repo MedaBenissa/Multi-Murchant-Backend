@@ -83,6 +83,7 @@ public class OrderService {
     }
 
     private final PaymentBridge payments;
+    private final jakarta.persistence.EntityManager entityManager;
     private final OrderRepository orderRepository;
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
@@ -206,6 +207,8 @@ public class OrderService {
             shippingQuotedAt = shippingQuote.quotedAt();
         }
 
+        // Evict the preflight copies so product and color balances are read under lock.
+        catalogProducts.forEach(entityManager::detach);
         List<ProductEntity> products = productRepository.findAllByMerchantIdAndIdInForUpdate(
                 merchant.getId(), productIds
         );
@@ -486,7 +489,7 @@ public class OrderService {
 
     @Transactional(readOnly = true)
     public void authorizeCancellation(Long merchantId, Long orderId, String subject) {
-        validateMerchantAccess(merchantId, subject);
+        requirePaymentAdmin(merchantId,subject);
         OrderEntity order = orderRepository.findDetailsByIdAndMerchantId(orderId, merchantId)
                 .orElseThrow(() -> new OrderNotFoundException("Order not found"));
         ensureNoPendingCapture(order);
@@ -502,13 +505,17 @@ public class OrderService {
 
     @Transactional
     public void requestRefund(Long merchant, Long orderId, String subject, String key, BigDecimal amount) {
+        requirePaymentAdmin(merchant,subject);
+        payments.requestRefund(getOrderForUpdate(merchant,orderId),key,amount);
+    }
+
+    private void requirePaymentAdmin(Long merchant, String subject) {
         var user = userRepository.findByAuthProviderId(subject).orElseThrow(() ->
                 new ResponseStatusException(HttpStatus.FORBIDDEN));
         var member = membershipRepository.findByUserIdAndMerchantIdAndStatus(user.getId(),merchant,MembershipStatus.Active)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN));
         if (!Set.of("Admin","Owner").contains(member.getRole().name()))
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
-        payments.requestRefund(getOrderForUpdate(merchant,orderId),key,amount);
     }
 
     @Transactional

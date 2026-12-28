@@ -35,8 +35,9 @@ public class MerchantSubscriptionController {
         return ResponseEntity.ok(subscriptionService.paymentHistory(merchantId, jwt.getSubject()));
     }
     @PostMapping("/payments")
-    public ResponseEntity<MerchantSubscriptionService.PaymentStart> start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId, @Valid @RequestBody StartPaymentRequest request) {
-        return ResponseEntity.ok(subscriptionService.startPayment(merchantId, jwt.getSubject(), request.planCode(), request.paymentMethod()));
+    public ResponseEntity<MerchantSubscriptionService.PaymentStart> start(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId, @Valid @RequestBody StartPaymentRequest request,
+            @RequestHeader(value="Idempotency-Key",required=false) String key) {
+        return ResponseEntity.ok(subscriptionService.startOnline(merchantId, jwt.getSubject(), request.planCode(), request.paymentMethod(),key));
     }
     @PostMapping(value = "/payments/{paymentId}/proof", consumes = "multipart/form-data")
     public ResponseEntity<MerchantSubscriptionService.PaymentResponse> uploadProof(@AuthenticationPrincipal Jwt jwt, @PathVariable Long merchantId, @PathVariable Long paymentId, @RequestPart("file") MultipartFile file) {

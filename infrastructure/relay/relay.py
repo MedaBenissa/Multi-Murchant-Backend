@@ -59,7 +59,28 @@ def forward(db, ch):
     log("confirmed", eventId=str(event_id), correlationId=str(trace))
 
 
+class ReceiverBreaker:
+    """The loop is single threaded, so only one probe runs after cooldown."""
+    def __init__(self):
+        self.failures = 0
+        self.until = 0
+
+    def success(self):
+        self.failures = 0
+        self.until = 0
+
+    def failure(self):
+        self.failures += 1
+        if self.failures >= 3:
+            self.until = time.monotonic() + 5
+
+
+receiver = ReceiverBreaker()
+
+
 def consume(ch):
+    if time.monotonic() < receiver.until:
+        return
     method, props, body = ch.basic_get(INCOMING, auto_ack=False)
     if not method:
         return
@@ -73,7 +94,9 @@ def consume(ch):
         with urlopen(Request(TARGET, data=body, headers=headers), timeout=5) as response:
             if response.status not in (202, 204):
                 raise ValueError("consumer did not commit")
+        receiver.success()
     except Exception as error:
+        receiver.failure()
         attempt = int((props.headers or {}).get("attempts", 0))
         destination = INCOMING + (f".retry.{(2, 8, 30)[attempt]}" if attempt < 3 else ".dead")
         log("deferred", reason=type(error).__name__, route=destination, eventId=props.message_id)

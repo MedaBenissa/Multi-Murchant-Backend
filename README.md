@@ -4,7 +4,46 @@ A Spring Boot commerce platform for independent merchants. It serves public stor
 
 [Frontend](https://github.com/MedaBenissa/Multi-Merchant-Frontend) · [ERPNext OAuth setup](docs/erpnext-oauth-setup.md) · [Sync lifecycle](docs/erpnext-sync-lifecycle.md)
 
-## Architecture
+## Phase 2 · Payments review
+
+The first extraction runs the existing API and a standalone Java Payments application with
+separate PostgreSQL databases, RabbitMQ and a persistent fake provider. Only the API listens on
+the host. The Compose demo uses synthetic data. No provider account is needed.
+
+```sh
+docker compose up --build
+```
+
+From another terminal, run `python3 tests/payments_demo.py` (Windows uses `python`). The demo
+temporarily stops the project's RabbitMQ container, submits a duplicate checkout, restarts
+the API, verifies event delivery and exercises provider failure and recovery.
+
+```mermaid
+flowchart TD
+    Buyer[Storefront] --> API[Existing commerce API]
+    API --> Orders[(Order database)]
+    Orders --> Send[Commerce relay]
+    Send --> Q[RabbitMQ]
+    Q --> Receive[Payments relay]
+    Receive --> Payments[Payment service]
+    Payments --> Ledger[(Payments database)]
+    Payments --> Provider[Fake provider]
+    Ledger --> Receive
+    Receive --> Q
+    Q --> Send
+    Send --> API
+```
+
+[Payment boundaries and failure handling](services/payment-service/README.md) ·
+[Event contract](contracts/payment-v1.schema.json) ·
+[Reproducible demo](tests/payments_demo.py) ·
+[Original source revision](https://github.com/Multi-Merchant-Platform/Multi-Murchant-Backend/commit/29a78c776942d23d5220f1324e6d3e00a2d7f46e)
+
+The original combined deployment remains available. Compose enables the new online payment
+path. Bank proof review, cash, merchant provider administration and historical hosted-link
+webhooks still use the original modules. The other six service extractions are pending.
+
+## Legacy deployment architecture
 
 Four Gradle modules produce independently runnable Spring Boot applications. Only the API accepts HTTP requests. The workers poll shared PostgreSQL tables, so an unavailable provider does not have to run inside the API process.
 

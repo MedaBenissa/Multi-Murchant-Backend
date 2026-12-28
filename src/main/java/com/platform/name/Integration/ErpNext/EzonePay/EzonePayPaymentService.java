@@ -145,14 +145,14 @@ public class EzonePayPaymentService {
             transactionTemplate.executeWithoutResult(status -> storeCreatedLink(preparation.paymentId(), remote));
             return new CreatedPayment(remote.url(), preparation.publicToken());
         } catch (EzonePayIntegrationException exception) {
-            transactionTemplate.executeWithoutResult(status -> failInitialization(
+            transactionTemplate.executeWithoutResult(status -> holdForReconciliation(
                     preparation.paymentId(),
                     exception.getErrorCode(),
                     exception.getReason()
             ));
             throw exception;
         } catch (RuntimeException exception) {
-            transactionTemplate.executeWithoutResult(status -> failInitialization(
+            transactionTemplate.executeWithoutResult(status -> holdForReconciliation(
                     preparation.paymentId(),
                     "EZONE_PAY_PAYMENT_LINK_FAILED",
                     "The Ezone Pay payment link could not be created"
@@ -366,17 +366,11 @@ public class EzonePayPaymentService {
                 || payment.getStatus() == EzonePayPaymentStatus.Cancelled
                 || payment.getStatus() == EzonePayPaymentStatus.Expired) return;
         EzonePayConnectionEntity connection = connectionRepository.findById(payment.getConnectionId()).orElse(null);
-        if (connection != null && payment.getPaymentLinkId() != null) {
-            try {
-                client.deletePaymentLink(connectionService.apiKey(connection), payment.getPaymentLinkId());
-            } catch (RuntimeException deleteFailure) {
-                try {
-                    client.togglePaymentLink(connectionService.apiKey(connection), payment.getPaymentLinkId());
-                } catch (RuntimeException toggleFailure) {
-                    log.warn("Could not disable Ezone Pay payment link for order {}", orderId);
-                }
-            }
+        if (connection == null || payment.getPaymentLinkId() == null
+                || payment.getStatus() == EzonePayPaymentStatus.VerificationRequired) {
+            throw new EzonePayIntegrationException(HttpStatus.CONFLICT, "EZONE_PENDING", "Reconcile payment before cancellation");
         }
+        client.deletePaymentLink(connectionService.apiKey(connection), payment.getPaymentLinkId());
         transactionTemplate.executeWithoutResult(status -> paymentRepository.findByOrderIdAndMerchantIdForUpdate(orderId, merchantId)
                 .ifPresent(value -> value.setStatus(EzonePayPaymentStatus.Cancelled)));
     }
@@ -403,6 +397,10 @@ public class EzonePayPaymentService {
             );
         }
         EzonePayPaymentEntity existing = paymentRepository.findByOrderId(orderId).orElse(null);
+        if (existing != null && (existing.getStatus() == EzonePayPaymentStatus.Creating
+                || existing.getStatus() == EzonePayPaymentStatus.VerificationRequired)) {
+            throw new EzonePayIntegrationException(HttpStatus.CONFLICT, "EZONE_PENDING", "Payment verification pending");
+        }
         if (existing != null && existing.getStatus() == EzonePayPaymentStatus.AwaitingPayment
                 && existing.getPaymentLinkUrl() != null) {
             String recoveredPublicToken = cipher.newPublicToken();
@@ -560,33 +558,30 @@ public class EzonePayPaymentService {
         payment.setLastCheckedAt(Instant.now());
     }
 
-    private void failInitialization(Long paymentId, String code, String message) {
+    private void holdForReconciliation(Long paymentId, String code, String message) {
         EzonePayPaymentEntity payment = paymentRepository.findByIdForUpdate(paymentId).orElse(null);
         if (payment == null || payment.getStatus() == EzonePayPaymentStatus.Paid) return;
-        payment.setStatus(EzonePayPaymentStatus.Failed);
+        // Link creation may have committed remotely even when the response or local save failed.
+        // Never restore stock without a verified final outcome. A signed callback can still settle it.
+        payment.setStatus(EzonePayPaymentStatus.VerificationRequired);
         payment.setLastErrorCode(truncate(code, 100));
-        payment.setLastErrorMessage(truncate(message, 500));
-        OrderEntity order = orderRepository.findDetailsByIdAndMerchantIdForUpdate(payment.getOrderId(), payment.getMerchantId()).orElse(null);
-        if (order != null && order.getOrderStatus() != OrderStatus.Cancelled && order.getPaymentStatus() != PaymentStatus.Paid) {
-            restoreInventory(order);
-            order.setOrderStatus(OrderStatus.Cancelled);
-            order.setPaymentStatus(PaymentStatus.Failed);
-            notificationService.paymentStatusChanged(order, PaymentStatus.Failed);
-            notificationService.orderStatusChanged(order, OrderStatus.Cancelled);
-            sendPaymentEmail(order, PaymentStatus.Failed);
-            sendOrderEmail(order, OrderStatus.Cancelled);
-            erpNextOrderSyncQueue.enqueueCancel(order);
-        }
+        payment.setLastErrorMessage("Link status unknown. Reconcile by order reference.");
     }
 
     private void expirePayment(Long paymentId, EzonePayConnectionEntity connection) {
         EzonePayPaymentEntity snapshot = paymentRepository.findById(paymentId).orElse(null);
         if (snapshot == null || !PENDING_STATUSES.contains(snapshot.getStatus())) return;
+        if (snapshot.getPaymentLinkId() == null) {
+            transactionTemplate.executeWithoutResult(status ->
+                    holdForReconciliation(paymentId, "EZONE_MISSING_LINK", null));
+            return;
+        }
         if (snapshot.getPaymentLinkId() != null) {
             try {
                 client.deletePaymentLink(connectionService.apiKey(connection), snapshot.getPaymentLinkId());
             } catch (RuntimeException exception) {
                 log.warn("Could not delete an expired Ezone Pay payment link");
+                return;
             }
         }
         transactionTemplate.executeWithoutResult(status -> {

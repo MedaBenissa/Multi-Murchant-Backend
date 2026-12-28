@@ -10,6 +10,8 @@ import org.springframework.data.repository.query.Param;
 import java.util.*;
 
 public interface SubscriptionPaymentRepository extends JpaRepository<SubscriptionPaymentEntity, Long> {
+    boolean existsByMerchantIdAndPaymentMethodAndStatus(Long merchantId, SubscriptionPaymentMethod method,
+                                                       SubscriptionPaymentStatus status);
     List<SubscriptionPaymentEntity> findByMerchantIdOrderByCreatedAtDesc(Long merchantId);
     List<SubscriptionPaymentEntity> findByStatusOrderByCreatedAtAsc(SubscriptionPaymentStatus status);
     @Query("select payment from SubscriptionPaymentEntity payment where not (payment.paymentMethod = :paymentMethod and payment.status = :paymentStatus)")

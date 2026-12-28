@@ -25,6 +25,18 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class OrderServiceTests {
     @Mock OrderRepository orders;
+    @Mock com.platform.name.Persistence.Entity.Payment.OrderPaymentProofRepository proofs;
+
+    @Test
+    void uploadedBankProofProtectsOverdueOrderFromExpiry() {
+        var order = OrderEntity.builder().id(70L).merchantId(2L).createdAt(Instant.EPOCH)
+                .paymentMethod(PaymentMethod.BankTransfer).paymentStatus(PaymentStatus.AwaitingReview).build();
+        when(orders.findByIdForUpdate(70L)).thenReturn(Optional.of(order));
+        when(proofs.existsByOrderIdAndMerchantId(70L,2L)).thenReturn(true);
+        service.expireUnpaidBankTransferOrder(70L,Instant.now());
+        assertEquals(PaymentStatus.AwaitingReview,order.getPaymentStatus());
+        verify(proofs).existsByOrderIdAndMerchantId(70L,2L);
+    }
     @Mock UserRepository users;
     @Mock MembershipRepository memberships;
     @InjectMocks OrderService service;

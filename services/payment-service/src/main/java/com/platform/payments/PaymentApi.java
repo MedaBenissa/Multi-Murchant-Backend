@@ -36,7 +36,7 @@ class PaymentApi {
     ResponseEntity<String> submit(@RequestHeader("Authorization") String auth,
                                   @RequestHeader("Idempotency-Key") String key, @RequestBody Command cmd) {
         authorize(auth);
-        if (cmd.operation() == null || !"payment.request.v1".equals(cmd.type())
+        if (cmd.eventId() == null || cmd.operation() == null || !"payment.request.v1".equals(cmd.type())
                 || !cmd.operation().operationId().toString().equals(key)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }

@@ -1,5 +1,6 @@
 package com.platform.name.Buisness.Subscription;
 
+import com.platform.name.Buisness.Order.PaymentBridge;
 import com.platform.name.Config.Subscription.PlatformSubscriptionProperties;
 import com.platform.name.Domain.Merchant.MembershipStatus;
 import com.platform.name.Domain.Merchant.MerchantRole;
@@ -52,6 +53,65 @@ public class MerchantSubscriptionService {
     private final PlatformSubscriptionProperties properties;
     private final EzonePayClient ezonePayClient;
     private final SubscriptionPaymentProofService proofService;
+    private final PaymentBridge bridge;
+
+    @Transactional
+    public PaymentStart startOnline(Long merchant, String subject, SubscriptionPlanCode code,
+                                    SubscriptionPaymentMethod method, String key) {
+        if (!bridge.enabled()) return startPayment(merchant,subject,code,method);
+        requireBillingManager(merchant,subject);
+        UUID id = PaymentBridge.uuid(key);
+        if (method != SubscriptionPaymentMethod.EzonePay || code == null)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        var subscription = requireSubscriptionForUpdate(merchant);
+        String ref = "SUB-" + merchant + "-" + id;
+        var prior = paymentRepository.findByReference(ref);
+        if (prior.isPresent()) {
+            if (prior.get().getPlanCode() != code) throw new ResponseStatusException(HttpStatus.CONFLICT);
+            return accepted(prior.get());
+        }
+        var plan = planRepository.findByCode(code).filter(SubscriptionPlanEntity::isActive)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST));
+        Instant now = Instant.now();
+        if (plan.getPrice().signum() <= 0 || hasPaymentInProgress(merchant,now)
+                || (subscription.getCurrentPeriodEndsAt() != null && subscription.getCurrentPeriodEndsAt().isAfter(now)))
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
+        var projection = paymentRepository.saveAndFlush(SubscriptionPaymentEntity.builder()
+                .merchantId(merchant).subscriptionId(subscription.getId()).planCode(code)
+                .planName(plan.getName()).durationMonths(plan.getDurationMonths())
+                .amount(money(plan.getPrice())).currency(plan.getCurrency()).reference(ref)
+                .paymentMethod(method).status(SubscriptionPaymentStatus.AwaitingPayment)
+                .expiresAt(now.plus(properties.getPaymentLinkTtl()).truncatedTo(java.time.temporal.ChronoUnit.MICROS))
+                .build());
+        bridge.subscription(merchant,projection.getId(),id,projection.getAmount(),projection.getCurrency());
+        return accepted(projection);
+    }
+
+    private PaymentStart accepted(SubscriptionPaymentEntity payment) {
+        return new PaymentStart(new PendingCheckout(payment.getId(),payment.getPaymentMethod(),
+                payment.getPlanCode(),payment.getPlanName(),payment.getAmount(),payment.getCurrency(),
+                payment.getExpiresAt(),null,false),null,null);
+    }
+
+    @Transactional
+    public void recordOutcome(PaymentBridge.Outcome event) {
+        var op = event.operation();
+        if (!"payment.outcome.v1".equals(event.type()) || !"CAPTURE".equals(op.kind())
+                || !op.operationId().equals(op.captureId())) throw new ResponseStatusException(HttpStatus.CONFLICT);
+        requireSubscriptionForUpdate(op.merchantId());
+        var row = paymentRepository.findByIdForUpdate(op.subjectId()).orElseThrow(this::paymentNotFound);
+        if (!row.getReference().equals("SUB-" + op.merchantId() + "-" + op.operationId())
+                || !row.getCurrency().equals(op.currency()) || row.getAmount().compareTo(op.amount()) != 0)
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
+        if (!bridge.firstDelivery(event.eventId())) return;
+        if (row.getStatus() != SubscriptionPaymentStatus.AwaitingPayment) return;
+        switch (event.state()) {
+            case "SUCCEEDED" -> activate(row,null);
+            case "DECLINED" -> row.setStatus(SubscriptionPaymentStatus.Failed);
+            case "REVIEW" -> { /* Keep entitlement locked until external review. */ }
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+    }
 
     @Transactional
     public void startTrial(Long merchantId) {
@@ -429,7 +489,9 @@ public class MerchantSubscriptionService {
         return subscription.getStatus() == MerchantSubscriptionStatus.Trialing && subscription.getTrialEndsAt().isAfter(now);
     }
     private boolean hasPaymentInProgress(Long merchantId, Instant now) {
-        return pendingCheckout(merchantId, now) != null;
+        return pendingCheckout(merchantId, now) != null || (bridge.enabled() &&
+                paymentRepository.existsByMerchantIdAndPaymentMethodAndStatus(merchantId,
+                        SubscriptionPaymentMethod.EzonePay,SubscriptionPaymentStatus.AwaitingPayment));
     }
     private PendingCheckout pendingCheckout(Long merchantId, Instant now) {
         SubscriptionPaymentEntity bankTransfer = paymentRepository.findByMerchantIdOrderByCreatedAtDesc(merchantId).stream()
