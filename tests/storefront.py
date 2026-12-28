@@ -16,6 +16,8 @@ with sync_playwright() as pw:
     assert shop.status==200, shop.status
     assert any(p["id"]==2 and p["stockQuantity"]>0 for p in shop.json()["products"])
     page.goto(base + "/store/demo/products/product-2")
+    assert page.locator("html").get_attribute("lang") == "en"
+    assert page.locator("html").get_attribute("dir") == "ltr"
     page.locator(".sf-product-add").click()
     page.wait_for_function("() => Object.keys(localStorage).some(k => k.startsWith('storefront-cart') && localStorage[k].includes('productId'))")
     page.goto(base + "/store/demo/checkout")

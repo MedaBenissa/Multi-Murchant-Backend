@@ -9,7 +9,7 @@ The project focuses on three failure cases. Two buyers want the last item, a pay
 succeeds but its response gets lost, or RabbitMQ stops during checkout. Each case has a
 repeatable test.
 
-[Storefront source](https://github.com/MedaBenissa/Multi-Merchant-Frontend/tree/407f0b1233fa26912903de86e2c048b4af9d475c) · [API and events](contracts/api-v1.md) · [Provider setup](docs/integrations.md) · [Migration guide](docs/migration.md)
+[Storefront source](https://github.com/MedaBenissa/Multi-Merchant-Frontend/tree/e8c9f3d1caca96262c2a15b344288a5f3c8aca6e) · [API and events](contracts/api-v1.md) · [Provider setup](docs/integrations.md) · [Migration guide](docs/migration.md)
 
 ## Run the shop locally
 
@@ -23,7 +23,7 @@ The first build downloads a pinned revision of the React frontend, Java and Node
 and container images. Compose generates local credentials, creates the databases and seeds
 two shops on fresh volumes. No provider account is required.
 
-1. Open [Demo shop](http://localhost:8080/store/demo/products) or [Second shop](http://localhost:8080/store/second/products).
+1. Once the services are healthy, open either seeded shop through the storefront container.
 2. Pick a product, add it to the cart and check out with fictional delivery details.
 3. The default simulator completes the payment locally. In Stripe test mode, follow the
    hosted checkout link and return to the same tab. The shop checks the saved order.
@@ -46,7 +46,7 @@ by itself. The delivery fee is separate from the product total.
 This is a local portfolio demo. It uses a default storefront layout and supports simple
 physical products. The original Clerk dashboard, custom themes, variants, digital delivery,
 subscriptions and EzonePay screens use the [earlier application](docs/migration.md).
-The operator token grants access across shops. Keep the stack on localhost and use test data.
+The operator token grants access across shops. Run the stack locally and use test data.
 
 ## Architecture
 

@@ -62,7 +62,7 @@ services:
 
   storefront:
     build:
-      context: "https://github.com/MedaBenissa/Multi-Merchant-Frontend.git#407f0b1233fa26912903de86e2c048b4af9d475c"
+      context: "https://github.com/MedaBenissa/Multi-Merchant-Frontend.git#e8c9f3d1caca96262c2a15b344288a5f3c8aca6e"
       dockerfile: Storefront.Dockerfile
     depends_on: [orders]
     ports: ["127.0.0.1:8080:8080"]
