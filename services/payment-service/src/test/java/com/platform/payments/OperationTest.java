@@ -5,7 +5,7 @@ import java.math.BigDecimal;
 import java.time.*;
 import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+
 
 class OperationTest {
     private final UUID key = UUID.randomUUID();
@@ -28,14 +28,20 @@ class OperationTest {
     }
 
     @Test void halfOpenPermitsExactlyOneProbe() {
-        Clock clock = mock(Clock.class);
+        class TestClock extends Clock {
+            Instant now = Instant.EPOCH;
+            public Instant instant() { return now; }
+            public ZoneId getZone() { return ZoneOffset.UTC; }
+            public Clock withZone(ZoneId zone) { return this; }
+        }
+        TestClock clock = new TestClock();
         Breaker breaker = new Breaker(clock);
         for (int i=0; i<3; i++) {
             assertTrue(breaker.acquire());
             breaker.complete(false);
         }
         assertFalse(breaker.acquire());
-        when(clock.millis()).thenReturn(5001L);
+        clock.now = Instant.ofEpochMilli(5001L);
         assertTrue(breaker.acquire());
         assertEquals("HALF_OPEN",breaker.state());
         assertFalse(breaker.acquire());

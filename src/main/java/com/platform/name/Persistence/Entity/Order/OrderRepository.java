@@ -63,6 +63,7 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
         where o.paymentMethod = com.platform.name.Domain.Order.PaymentMethod.BankTransfer
           and o.paymentStatus = com.platform.name.Domain.Order.PaymentStatus.AwaitingReview
           and o.orderStatus <> com.platform.name.Domain.Order.OrderStatus.Cancelled
+          and not exists (select p.id from OrderPaymentProofEntity p where p.orderId = o.id)
           and o.createdAt < :cutoff
         order by o.createdAt asc
     """)

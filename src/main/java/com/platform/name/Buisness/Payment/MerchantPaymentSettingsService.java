@@ -33,6 +33,8 @@ import java.util.Locale;
 @Service
 @RequiredArgsConstructor
 public class MerchantPaymentSettingsService {
+    @org.springframework.beans.factory.annotation.Value("${PAYMENT_BRIDGE_ENABLED:false}")
+    private boolean usePaymentService;
     private final MerchantPaymentSettingsRepository settingsRepository;
     private final MerchantRepository merchantRepository;
     private final StorefrontRepository storefrontRepository;
@@ -112,7 +114,7 @@ public class MerchantPaymentSettingsService {
                 settings.isBankTransferEnabled() ? settings.getAccountNumber() : null,
                 settings.isBankTransferEnabled() ? settings.getIban() : null,
                 settings.isBankTransferEnabled() ? settings.getTransferInstructions() : null,
-                ezoneConnection.isPresent(),
+                usePaymentService || ezoneConnection.isPresent(),
                 ezoneConnection.map(ezonePayConnectionService::enabledOnlinePaymentMethods).orElseGet(java.util.List::of),
                 normalizedCurrency(merchant.getCurrencyCode())
         );
@@ -148,7 +150,7 @@ public class MerchantPaymentSettingsService {
         if (paymentProofSupplied) {
             throw new IllegalArgumentException("Ezone Pay orders must not include a payment-proof upload");
         }
-        if (!ezonePayConnectionService.checkoutReady(merchantId)) {
+        if (!usePaymentService && !ezonePayConnectionService.checkoutReady(merchantId)) {
             throw new IllegalArgumentException("Ezone Pay is not available for this store");
         }
         return new CheckoutPayment(PaymentMethod.EzonePay, PaymentStatus.Pending);

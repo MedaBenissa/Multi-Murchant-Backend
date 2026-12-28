@@ -27,6 +27,7 @@ public class SecurityConfig {
                 .securityMatcher(
                         "/api/public/storefronts/**",
                         "/api/public/webhooks/**",
+                        "/internal/v1/payment-outcomes",
                         "/api/v1/public/**",
                         "/actuator/health/**"
                 )

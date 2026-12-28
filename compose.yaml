@@ -1,0 +1,136 @@
+name: merchant-payments-demo
+services:
+  keys:
+    image: python:3.12-slim
+    command: ["python", "/keys.py"]
+    volumes:
+      - ./infrastructure/demo/keys.py:/keys.py:ro
+      - database-keys:/keys/db
+      - payment-keys:/keys/payments
+      - commerce-keys:/keys/commerce
+      - provider-keys:/keys/provider
+      - broker-keys:/keys/rabbit
+
+  db:
+    image: postgres:18
+    depends_on:
+      keys: {condition: service_completed_successfully}
+    environment:
+      POSTGRES_PASSWORD_FILE: /keys/admin
+    volumes:
+      - database-keys:/keys:ro
+      - pgdata:/var/lib/postgresql
+      - ./infrastructure/demo/init.sh:/docker-entrypoint-initdb.d/10-databases.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  rabbit:
+    image: rabbitmq:4-management
+    hostname: merchant-broker
+    depends_on:
+      keys: {condition: service_completed_successfully}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export RABBITMQ_DEFAULT_USER=relay RABBITMQ_DEFAULT_PASS=$$(cat /keys/broker)
+        exec docker-entrypoint.sh rabbitmq-server
+    volumes:
+      - broker-keys:/keys:ro
+      - messages:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 8s
+      retries: 20
+
+  provider:
+    image: python:3.12-slim
+    depends_on:
+      keys: {condition: service_completed_successfully}
+    command: ["/bin/sh", "-ec", "export PROVIDER_TOKEN=$$(cat /keys/token); exec python -u /server.py"]
+    volumes:
+      - ./simulators/payment-provider/server.py:/server.py:ro
+      - provider-keys:/keys:ro
+      - provider-data:/data
+
+  payments:
+    build:
+      context: .
+      dockerfile: infrastructure/demo/Dockerfile
+      args: {JAR: payment-service/build/libs/payments.jar}
+    depends_on:
+      db: {condition: service_healthy}
+      provider: {condition: service_started}
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/payments
+      SPRING_DATASOURCE_USERNAME: payments
+      PROVIDER_URL: http://provider:8090
+    command:
+      - |
+        export SPRING_DATASOURCE_PASSWORD=$$(cat /keys/db)
+        export PAYMENT_TOKEN=$$(cat /keys/inbound) PROVIDER_TOKEN=$$(cat /keys/provider)
+        exec java -Xmx320m -jar /app.jar
+    volumes: [payment-keys:/keys:ro]
+
+  commerce:
+    build:
+      context: .
+      dockerfile: infrastructure/demo/Dockerfile
+      args: {JAR: api/build/libs/multi-merchant-api.jar}
+    depends_on:
+      db: {condition: service_healthy}
+    ports: ["127.0.0.1:18081:8080"]
+    environment:
+      SPRING_PROFILES_ACTIVE: production
+      PAYMENT_BRIDGE_ENABLED: "true"
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/commerce
+      SPRING_DATASOURCE_USERNAME: commerce
+      SPRING_FLYWAY_LOCATIONS: classpath:db/migration,filesystem:/demo-seed
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+      CLERK_ISSUER: https://identity.invalid
+      CLERK_JWK_SET_URI: https://identity.invalid/jwks
+      PLATFORM_ADMIN_CLERK_SUBJECTS: demo-only
+      CLOUDFLARE_R2_ENDPOINT: https://storage.invalid
+      CLOUDFLARE_R2_ACCESS_KEY_ID: demo-local
+      CLOUDFLARE_R2_PUBLIC_BASE_URL: https://cdn.invalid
+      CLOUDFLARE_R2_BUCKET_NAME: demo
+      CLOUDFLARE_R2_PRIVATE_BUCKET: demo-private
+      EZONE_PAY_BASE_URL: https://payments.invalid
+    command:
+      - |
+        export SPRING_DATASOURCE_PASSWORD=$$(cat /keys/db)
+        export OUTCOME_TOKEN=$$(cat /keys/inbound) DIGITAL_PRODUCT_MASTER_KEY=$$(cat /keys/digital)
+        export CLOUDFLARE_R2_SECRET_ACCESS_KEY=$(cat /keys/storage)
+        exec java -Xmx512m -jar /app.jar
+    volumes:
+      - commerce-keys:/keys:ro
+      - ./infrastructure/demo/seed:/demo-seed:ro
+
+  commerce-relay:
+    build: infrastructure/relay
+    depends_on:
+      commerce: {condition: service_started}
+      rabbit: {condition: service_started}
+    environment: {OWNER: commerce}
+    volumes: [commerce-keys:/keys:ro]
+
+  payments-relay:
+    build: infrastructure/relay
+    depends_on:
+      payments: {condition: service_started}
+      rabbit: {condition: service_started}
+    environment: {OWNER: payments}
+    volumes: [payment-keys:/keys:ro]
+
+volumes:
+  pgdata:
+  messages:
+  provider-data:
+  database-keys:
+  payment-keys:
+  commerce-keys:
+  provider-keys:
+  broker-keys:

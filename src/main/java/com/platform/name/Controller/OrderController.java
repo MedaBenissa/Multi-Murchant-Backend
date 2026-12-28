@@ -56,12 +56,23 @@ public class OrderController {
         return ResponseEntity.ok(order);
     }
 
+    public record Refund(java.math.BigDecimal amount) {}
+
+    @PostMapping("/{orderId}/refunds")
+    public ResponseEntity<java.util.Map<String,String>> refund(@AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long merchantId, @PathVariable Long orderId,
+            @RequestHeader("Idempotency-Key") String key, @RequestBody Refund body) {
+        orderService.requestRefund(merchantId,orderId,jwt.getSubject(),key,body.amount());
+        return ResponseEntity.accepted().body(java.util.Map.of("operationId",key,"status","ACCEPTED"));
+    }
+
     @PostMapping("/{orderId}/cancel")
     public ResponseEntity<Order> cancelOrder(
             @AuthenticationPrincipal Jwt jwt,
             @PathVariable Long merchantId,
             @PathVariable Long orderId
     ) {
+        orderService.authorizeCancellation(merchantId, orderId, jwt.getSubject());
         ezonePayPaymentService.cancelRemotePaymentLinkForOrder(merchantId, orderId);
 
         darbAssabilShipmentService

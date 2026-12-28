@@ -82,6 +82,7 @@ public class OrderService {
     private record RequestedOrderLineKey(Long productId, String colorHex) {
     }
 
+    private final PaymentBridge payments;
     private final OrderRepository orderRepository;
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
@@ -115,6 +116,7 @@ public class OrderService {
 
         List<RequestedOrderLine> requestedLines = combineDuplicateOrderLines(request.items());
         String normalizedIdempotencyKey = requireCheckoutIdempotencyKey(idempotencyKey);
+        if (payments.enabled()) PaymentBridge.uuid(normalizedIdempotencyKey);
         String requestFingerprint = checkoutRequestFingerprint(request, requestedLines);
 
         // Serialise only requests sharing this merchant/key pair. This prevents
@@ -130,6 +132,7 @@ public class OrderService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "This checkout key was already used for different order details");
             }
+            if (payments.enabled()) return payments.replay(merchant.getId(), normalizedIdempotencyKey);
             // The original response may have been lost after the order was
             // committed. Issue a replacement access capability, rather than
             // creating another customer, order, stock reservation, or payment.
@@ -332,6 +335,7 @@ public class OrderService {
         PublicOrderResponse response = toPublicResponse(
                 savedOrder, merchantCurrency(merchant), orderAccessToken
         );
+        if (payments.enabled()) payments.record(merchant.getId(), normalizedIdempotencyKey, response);
         sendOrderAccessLinkSafely(savedOrder, merchant.getName(), merchant.getSlug(), orderAccessToken);
         customerService.recordOrder(merchant.getId(), customer.getId());
         return response;
@@ -480,11 +484,71 @@ public class OrderService {
         return digitalDeliveryOtpService.verifyCode(order, code);
     }
 
+    @Transactional(readOnly = true)
+    public void authorizeCancellation(Long merchantId, Long orderId, String subject) {
+        validateMerchantAccess(merchantId, subject);
+        OrderEntity order = orderRepository.findDetailsByIdAndMerchantId(orderId, merchantId)
+                .orElseThrow(() -> new OrderNotFoundException("Order not found"));
+        ensureNoPendingCapture(order);
+        if (order.getPaymentStatus() == PaymentStatus.Paid || order.getOrderStatus() == OrderStatus.Completed)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Review the payment before cancelling");
+    }
+
+    private void ensureNoPendingCapture(OrderEntity order) {
+        if (order.getPaymentMethod() == PaymentMethod.EzonePay && payments.enabled()
+                && order.getOrderStatus() != OrderStatus.Cancelled)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Wait for settlement or request a refund");
+    }
+
+    @Transactional
+    public void requestRefund(Long merchant, Long orderId, String subject, String key, BigDecimal amount) {
+        var user = userRepository.findByAuthProviderId(subject).orElseThrow(() ->
+                new ResponseStatusException(HttpStatus.FORBIDDEN));
+        var member = membershipRepository.findByUserIdAndMerchantIdAndStatus(user.getId(),merchant,MembershipStatus.Active)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN));
+        if (!Set.of("Admin","Owner").contains(member.getRole().name()))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        payments.requestRefund(getOrderForUpdate(merchant,orderId),key,amount);
+    }
+
+    @Transactional
+    public void recordPaymentOutcome(PaymentBridge.Outcome event) {
+        var op = event.operation();
+        OrderEntity order = getOrderForUpdate(op.merchantId(),op.subjectId());
+        if (!payments.receive(event,order)) return;
+        if ("REFUND".equals(op.kind())) {
+            if ("SUCCEEDED".equals(event.state()) && event.refunded().compareTo(order.getAmountDueNow()) == 0) {
+                order.setPaymentStatus(PaymentStatus.Refunded);
+                notificationService.paymentStatusChanged(order,PaymentStatus.Refunded);
+            }
+            return;
+        }
+        if (order.getPaymentStatus() != PaymentStatus.Pending || order.getOrderStatus() == OrderStatus.Cancelled)
+            throw new ResponseStatusException(HttpStatus.CONFLICT);
+        switch (event.state()) {
+            case "SUCCEEDED" -> {
+                order.setPaymentStatus(PaymentStatus.Paid);
+                order.setPaidAt(Instant.now());
+                digitalOrderFulfillmentService.fulfillPaidOrder(order);
+                erpNextOrderSyncQueue.enqueueInvoice(order);
+            }
+            case "DECLINED" -> {
+                order.setPaymentStatus(PaymentStatus.Failed);
+                cancelOrderAndRestoreStock(order,op.merchantId());
+            }
+            case "REVIEW" -> order.setPaymentStatus(PaymentStatus.AwaitingReview);
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        }
+        notificationService.paymentStatusChanged(order,order.getPaymentStatus());
+        sendPaymentStatusEmailSafely(order,order.getPaymentStatus());
+    }
+
     @Transactional
     public Order cancelOrder(Long merchantId, Long orderId, String authProviderId) {
         validateMerchantAccess(merchantId, authProviderId);
 
         OrderEntity order = getOrderForUpdate(merchantId, orderId);
+        ensureNoPendingCapture(order);
         ensureDarbShipmentCanBeCancelledLocally(order);
 
         if (order.getOrderStatus() == OrderStatus.Cancelled) {
@@ -530,6 +594,7 @@ public class OrderService {
                 || order.getCreatedAt() == null || !order.getCreatedAt().isBefore(cutoff)) {
             return;
         }
+        if (paymentProofRepository.existsByOrderIdAndMerchantId(orderId, order.getMerchantId())) return;
         cancelOrderAndRestoreStock(order, order.getMerchantId());
         order.setPaymentStatus(PaymentStatus.Cancelled);
         notificationService.paymentStatusChanged(order, PaymentStatus.Cancelled);
@@ -550,6 +615,9 @@ public class OrderService {
 
         OrderEntity order = getOrderForUpdate(merchantId, orderId);
 
+        if (order.getPaymentMethod() == PaymentMethod.EzonePay && payments.enabled()
+                && order.getPaymentStatus() != PaymentStatus.Paid)
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Payment is not settled");
         validateOrderStatusTransition(order.getOrderStatus(), newStatus);
 
         order.setOrderStatus(newStatus);

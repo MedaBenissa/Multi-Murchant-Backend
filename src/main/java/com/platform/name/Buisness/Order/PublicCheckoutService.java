@@ -12,6 +12,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class PublicCheckoutService {
+    @org.springframework.beans.factory.annotation.Value("${PAYMENT_BRIDGE_ENABLED:false}")
+    private boolean usePaymentService;
     private final OrderService orderService;
     private final EzonePayPaymentService ezonePayPaymentService;
 
@@ -59,7 +61,7 @@ public class PublicCheckoutService {
             String idempotencyKey
     ) {
         PublicOrderResponse order = orderService.createOrder(merchantSlug, request, idempotencyKey);
-        if (order.paymentMethod() != PaymentMethod.EzonePay) return order;
+        if (usePaymentService || order.paymentMethod() != PaymentMethod.EzonePay) return order;
         EzonePayPaymentService.CreatedPayment payment = ezonePayPaymentService.createPaymentLink(
                 merchantSlug,
                 order.id(),

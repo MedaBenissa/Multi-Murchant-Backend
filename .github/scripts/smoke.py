@@ -81,3 +81,13 @@ if __name__ == "__main__":
                        env=dict(os.environ, LEDGER_TEST_URL=os.environ["SPRING_DATASOURCE_URL"],
                                 PGUSER=os.environ["SPRING_DATASOURCE_USERNAME"],
                                 PGPASSWORD=os.environ["SPRING_DATASOURCE_PASSWORD"]))
+
+        try:
+            subprocess.run(["docker", "compose","up","--build","-d"], check=True)
+            subprocess.run(["python3","tests/payments_demo.py"],check=True)
+        except subprocess.CalledProcessError:
+            subprocess.run(["docker","compose","logs","--tail","40","payments","commerce",
+                            "payments-relay","commerce-relay","db"])
+            raise
+        finally:
+            subprocess.run(["docker","compose","down","-v"])
