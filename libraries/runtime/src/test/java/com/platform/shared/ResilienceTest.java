@@ -25,8 +25,8 @@ class ResilienceTest {
     }
 
     @Test void annotationUsesTheConfiguredCircuitAndOnlyOneRecoveryProbe() throws Exception {
-        try (var context = new AnnotationConfigApplicationContext();
-             var metrics = new SimpleMeterRegistry()) {
+        var metrics = new SimpleMeterRegistry();
+        try (var context = new AnnotationConfigApplicationContext()) {
             String prefix = "resilience4j.circuitbreaker.instances.test.";
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
                     prefix+"sliding-window-size", 3, prefix+"minimum-number-of-calls", 3,
@@ -51,6 +51,8 @@ class ResilienceTest {
             assertFalse(circuit.tryAcquirePermission());
             circuit.onSuccess(1, java.util.concurrent.TimeUnit.MILLISECONDS);
             assertEquals(CLOSED, circuit.getState());
+        } finally {
+            metrics.close();
         }
     }
 }
