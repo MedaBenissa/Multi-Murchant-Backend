@@ -13,14 +13,19 @@ import tools.jackson.databind.*;
 class Saga implements EventHandler {
     private static final Logger log=LoggerFactory.getLogger(Saga.class);
     private final JdbcTemplate db;
-    private final Clients clients;
+    private final MerchantClient merchants;
+    private final InventoryClient inventory;
+    private final PaymentClient payments;
     private final Events events;
     private final ObjectMapper json;
     private final TransactionTemplate tx;
 
-    Saga(JdbcTemplate db,Clients clients,Events events,ObjectMapper json,TransactionTemplate tx) {
+    Saga(JdbcTemplate db, MerchantClient merchants, InventoryClient inventory, PaymentClient payments,
+         Events events, ObjectMapper json, TransactionTemplate tx) {
         this.db=db;
-        this.clients=clients;
+        this.merchants=merchants;
+        this.inventory=inventory;
+        this.payments=payments;
         this.events=events;
         this.json=json;
         this.tx=tx;
@@ -101,13 +106,12 @@ class Saga implements EventHandler {
     }
 
     private String step(Map<String,Object> work,UUID key,String state) throws Exception {
-        String reservation="reservations/"+key;
         return switch (state) {
             case "PENDING" -> {
-                var store=clients.call("merchants","GET","merchants/"+work.get("merchant_id"),key,null);
+                var store=merchants.find((long)work.get("merchant_id"),key);
                 if (store.code()==404 || !store.body().path("active").asBoolean()) yield "CANCELLED";
                 work.put("currency",store.body().path("currency").asString());
-                var hold=clients.call("catalog","PUT",reservation,key,json.readTree((String)work.get("basket")));
+                var hold=inventory.reserve(key,json.readTree((String)work.get("basket")));
                 if (hold.code()==409) yield "CANCELLED";
                 if (hold.code()!=200) yield state;
                 work.put("amount",hold.body().path("total").decimalValue());
@@ -118,7 +122,7 @@ class Saga implements EventHandler {
                 };
             }
             case "RESERVED" -> {
-                var hold=clients.call("catalog","PUT",reservation+"/lock",key,null);
+                var hold=inventory.transition(key,"lock");
                 if (hold.code()!=200) yield state;
                 yield switch (hold.body().path("state").asString()) {
                     case "LOCKED" -> "PAYMENT_PENDING";
@@ -129,7 +133,7 @@ class Saga implements EventHandler {
             case "PAYMENT_PENDING","REVIEW" -> payment(work,key,state);
             case "PAID","RELEASING" -> {
                 boolean paid=state.equals("PAID");
-                var hold=clients.call("catalog","PUT",reservation+(paid?"/confirm":"/release"),key,null);
+                var hold=inventory.transition(key,paid?"confirm":"release");
                 if (hold.code()!=200) yield state;
                 String expected=paid?"COMMITTED":"RELEASED";
                 yield expected.equals(hold.body().path("state").asString()) ? (paid?"CONFIRMED":"CANCELLED") : state;
@@ -141,17 +145,16 @@ class Saga implements EventHandler {
     private String payment(Map<String,Object> work,UUID key,String current) throws Exception {
         boolean refund=work.get("original_order")!=null;
         long merchant=(long)work.get("merchant_id");
-        String path="operations/"+merchant+"/"+key;
-        var reply=clients.call("payments","GET",path,key,null);
+        var reply=payments.lookup(merchant,key);
         if (reply.code()==404 && !current.equals("REVIEW")) {
             var op=Map.of("merchantId",merchant,"operationId",key,"kind",refund?"REFUND":"CAPTURE",
                     "subject","ORDER","subjectId",refund?work.get("original_order"):work.get("id"),
                     "captureId",work.get("capture_key"),"amount",work.get("amount"),
                     "currency",work.get("currency"),"correlationId",key);
-            var result=clients.call("payments","POST","operations",key,
+            var result=payments.submit(key,
                     Map.of("eventId",key,"type","payment.request.v1","operation",op));
             if (result.code()==409) return refund?"REFUND_DECLINED":"REVIEW";
-            reply=clients.call("payments","GET",path,key,null);
+            reply=payments.lookup(merchant,key);
         }
         if (reply.code()!=200) return current;
         return outcome(reply.body().path("state").asString(),refund,current);

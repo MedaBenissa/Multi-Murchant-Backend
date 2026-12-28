@@ -24,7 +24,7 @@ class Auth extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain chain) throws IOException, ServletException {
-        String uri = request.getRequestURI();
+        String uri = request.getServletPath();
         String key = request.getHeader("X-Correlation-Id");
         if (key == null) key = request.getHeader("Idempotency-Key");
         if (key == null || !key.matches("[a-zA-Z0-9-]{1,64}")) key = UUID.randomUUID().toString();

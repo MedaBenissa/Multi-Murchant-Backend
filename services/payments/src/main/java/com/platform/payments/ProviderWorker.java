@@ -4,6 +4,7 @@ import java.net.URI;
 import java.net.http.*;
 import com.platform.shared.Resilience;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -20,11 +21,12 @@ class ProviderWorker {
     private final String base;
     private final String token;
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build();
-    private final CircuitBreaker breaker = Resilience.breaker("provider");
+    private final CircuitBreaker breaker;
     private static final Logger log = LoggerFactory.getLogger(ProviderWorker.class);
 
-    ProviderWorker(Ledger ledger, ObjectMapper json, @Value("${PROVIDER_URL}") String base,
+    ProviderWorker(CircuitBreakerRegistry registry, Ledger ledger, ObjectMapper json, @Value("${PROVIDER_URL}") String base,
                    @Value("${PROVIDER_TOKEN}") String token) {
+        this.breaker = registry.circuitBreaker("provider");
         this.ledger = ledger;
         this.json = json;
         this.base = base;
@@ -66,6 +68,7 @@ class ProviderWorker {
 
     private String call(Operation op, boolean lookup) throws Exception {
         if (!breaker.tryAcquirePermission()) return "UNKNOWN";
+        long started = System.nanoTime();
         boolean healthy = false;
         try {
             var request = HttpRequest.newBuilder(URI.create(base + "/v1/" + op.merchantId() + "/" + op.operationId()))
@@ -89,8 +92,8 @@ class ProviderWorker {
                 default -> "UNKNOWN";
             };
         } finally {
-            if (healthy) breaker.onSuccess(0,TimeUnit.MILLISECONDS);
-            else breaker.onError(0,TimeUnit.MILLISECONDS,new IllegalStateException("Unresolved response"));
+            if (healthy) breaker.onSuccess(System.nanoTime()-started,TimeUnit.NANOSECONDS);
+            else breaker.onError(System.nanoTime()-started,TimeUnit.NANOSECONDS,new IllegalStateException("Unresolved response"));
         }
     }
 }

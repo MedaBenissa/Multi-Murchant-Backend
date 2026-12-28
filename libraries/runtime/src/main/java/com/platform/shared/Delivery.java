@@ -3,6 +3,9 @@ package com.platform.shared;
 import com.rabbitmq.client.Channel;
 import com.rabbitmq.client.GetResponse;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.TransactionException;
 import jakarta.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -25,7 +28,7 @@ import tools.jackson.databind.ObjectMapper;
 class Delivery {
     private static final Logger log = LoggerFactory.getLogger(Delivery.class);
     private static final int[] RETRY = {2,8,30};
-    private final CircuitBreaker circuit = Resilience.breaker("rabbit");
+    private final CircuitBreaker circuit;
     private final CachingConnectionFactory connections;
     private final RabbitTemplate broker;
     private final JdbcTemplate db;
@@ -37,8 +40,9 @@ class Delivery {
     private long nextReport;
     private boolean ready;
 
-    Delivery(JdbcTemplate db, TransactionTemplate tx, ObjectMapper json, ObjectProvider<EventHandler> handlers,
+    Delivery(CircuitBreakerRegistry registry, JdbcTemplate db, TransactionTemplate tx, ObjectMapper json, ObjectProvider<EventHandler> handlers,
              @Value("${spring.application.name}") String service, @Value("${broker}") String password) {
+        this.circuit=registry.circuitBreaker("rabbit");
         this.db=db;
         this.tx=tx;
         this.json=json;
@@ -63,6 +67,7 @@ class Delivery {
     @Scheduled(fixedDelay = 350)
     void tick() {
         if (!circuit.tryAcquirePermission()) return;
+        long started = System.nanoTime();
         try {
             if (!ready) {
                 broker.execute(ch -> {
@@ -85,10 +90,14 @@ class Delivery {
                         "select count(*),min(created_at) as oldest from event_outbox where sent_at is null"));
                 nextReport=System.currentTimeMillis()+15000;
             }
-            circuit.onSuccess(0,TimeUnit.MILLISECONDS);
+            circuit.onSuccess(System.nanoTime()-started,TimeUnit.NANOSECONDS);
+        } catch (DataAccessException | TransactionException databaseFailure) {
+            // A failed outbox query says nothing about the health of the broker.
+            circuit.releasePermission();
+            log.warn("Database unavailable for {} delivery",queue);
         } catch (Exception unavailable) {
             ready=false;
-            circuit.onError(0,TimeUnit.MILLISECONDS,unavailable);
+            circuit.onError(System.nanoTime()-started,TimeUnit.NANOSECONDS,unavailable);
             log.warn("Delivery delayed {} {}", queue,unavailable.getClass().getSimpleName());
         }
     }

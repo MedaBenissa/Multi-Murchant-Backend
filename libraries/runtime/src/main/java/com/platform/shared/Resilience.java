@@ -1,18 +1,27 @@
 package com.platform.shared;
 
-import io.github.resilience4j.circuitbreaker.CircuitBreaker;
-import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
-import java.time.Duration;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.github.resilience4j.micrometer.tagged.TaggedCircuitBreakerMetrics;
+import io.github.resilience4j.spring6.circuitbreaker.configure.CircuitBreakerConfiguration;
+import io.github.resilience4j.spring6.circuitbreaker.configure.CircuitBreakerConfigurationProperties;
+import io.micrometer.core.instrument.binder.MeterBinder;
 import java.util.concurrent.ThreadLocalRandom;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.context.annotation.*;
 
-public final class Resilience {
-    private Resilience() {}
+@Configuration(proxyBeanMethods = false)
+@EnableAspectJAutoProxy(proxyTargetClass = true)
+@Import(CircuitBreakerConfiguration.class)
+public class Resilience {
+    @Bean
+    @ConfigurationProperties("resilience4j.circuitbreaker")
+    CircuitBreakerConfigurationProperties breakerSettings() {
+        return new CircuitBreakerConfigurationProperties();
+    }
 
-    public static CircuitBreaker breaker(String dependency) {
-        return CircuitBreaker.of(dependency, CircuitBreakerConfig.custom()
-                .slidingWindowSize(3).minimumNumberOfCalls(3).failureRateThreshold(100)
-                .waitDurationInOpenState(Duration.ofSeconds(5))
-                .permittedNumberOfCallsInHalfOpenState(1).build());
+    @Bean
+    MeterBinder circuitBreakerMetrics(CircuitBreakerRegistry registry) {
+        return TaggedCircuitBreakerMetrics.ofCircuitBreakerRegistry(registry);
     }
 
     public static int delay(int attempts) {

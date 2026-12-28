@@ -1,5 +1,6 @@
 package com.platform.orders;
 
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
@@ -21,13 +22,13 @@ class CheckoutApi {
     private final JdbcTemplate db;
     private final ObjectMapper json;
     private final Saga saga;
-    private final Clients clients;
+    private final CircuitBreakerRegistry breakers;
 
-    CheckoutApi(JdbcTemplate db,ObjectMapper json,Saga saga,Clients clients) {
+    CheckoutApi(JdbcTemplate db,ObjectMapper json,Saga saga,CircuitBreakerRegistry breakers) {
         this.db=db;
         this.json=json;
         this.saga=saga;
-        this.clients=clients;
+        this.breakers=breakers;
     }
 
     static UUID uuid(String key) {
@@ -114,7 +115,10 @@ class CheckoutApi {
 
     @GetMapping("/sagas")
     Map<String,Object> sagas() {
-        return Map.of("dependencies",clients.states(),"pending",db.queryForList("""
+        Map<String,String> states = new TreeMap<>();
+        for (String name : List.of("merchants", "catalog", "payments"))
+            states.put(name, breakers.circuitBreaker(name).getState().name());
+        return Map.of("dependencies",states,"pending",db.queryForList("""
                 select request_key,state,attempts,due,updated_at from checkouts
                 where due is not null order by updated_at limit 100
                 """));

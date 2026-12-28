@@ -136,8 +136,14 @@ up recovery. A scheduled lookup also runs when the broker is unavailable.
 
 Check `GET /actuator/health`, authenticated `GET /api/v1/monitor` on each port and
 `GET /api/v1/sagas` on Orders. Use `docker compose logs -f orders payments` to follow an
-operation UUID. Resilience4j opens a circuit after three consecutive failures in its three-call
-window and allows one probe after five seconds. Never force a pending payment to success.
+operation UUID. Each dependency has an independent Resilience4j circuit. A single half-open probe checks
+recovery. [Orders policies](services/orders/src/main/resources/application.yml) configure
+Merchants (75% of 4), Catalog (100% of 3) and Payments (50% of 6, minimum 4 calls).
+The [provider](services/payments/src/main/resources/application.yml) uses 75% of 4 with a
+minimum of 3 calls. [RabbitMQ](libraries/runtime/src/main/resources/runtime.properties) uses
+three consecutive failures. Catalog waits three seconds before probing, the others five.
+Database access failures do not count as broker failures. Inspect Micrometer state at
+`GET /actuator/metrics/resilience4j.circuitbreaker.state` with that service's internal token. Never force a pending payment to success.
 The [runbook](docs/migration.md) covers manual reconciliation and demo limits.
 
 ## Verification

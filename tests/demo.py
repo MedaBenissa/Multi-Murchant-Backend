@@ -182,7 +182,34 @@ def main():
     assert sql("catalog", f"select stock from products where id={int(pid)}") == "0"
     if os.getenv("GITHUB_ACTIONS") == "true":
         check_dead_letters_and_recovery()
+        check_circuits()
     print("PASS: seven services, outage, replay, refund cap, reconciliation, crash and stock race",flush=True)
+
+
+def check_circuits():
+    print("8. Verify isolated circuit states, Actuator metrics and recovery", flush=True)
+    path = "/actuator/metrics/resilience4j.circuitbreaker.state"
+    assert api("orders",path)[0] == 401
+    internal = compose("exec","-T","orders","cat","/keys/inbound")
+    assert api("orders",path,token=internal)[0] == 200
+    before = stock()
+
+    def circuits():
+        return api("orders","/api/v1/sagas")[1]["dependencies"]
+
+    compose("stop","merchants")
+    ids = [key() for _ in range(4)]
+    try:
+        for operation in ids:
+            assert order(operation)[0] == 202
+        wait("merchant circuit opens",lambda: circuits()["merchants"] == "OPEN",20)
+        assert circuits()["catalog"] == circuits()["payments"] == "CLOSED"
+        assert stock() == before
+    finally:
+        compose("start","merchants")
+    for operation in ids:
+        settled(operation,"CONFIRMED")
+    assert circuits()["merchants"] == "CLOSED" and stock() == before-4
 
 
 def check_dead_letters_and_recovery():

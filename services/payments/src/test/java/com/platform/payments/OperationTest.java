@@ -25,13 +25,4 @@ class OperationTest {
         assertThrows(IllegalArgumentException.class, () -> new Operation(1,key,"REFUND","ORDER",
                 1,key,BigDecimal.ONE,"EUR",UUID.randomUUID()));
     }
-
-    @Test void providerCircuitOpensAfterThreeFailures() {
-        var breaker = com.platform.shared.Resilience.breaker("test");
-        for (int i=0;i<3;i++) {
-            assertTrue(breaker.tryAcquirePermission());
-            breaker.onError(0,java.util.concurrent.TimeUnit.MILLISECONDS,new java.io.IOException());
-        }
-        assertFalse(breaker.tryAcquirePermission());
-    }
 }

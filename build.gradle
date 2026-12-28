@@ -26,7 +26,12 @@ project(':runtime') {
         api 'org.springframework.boot:spring-boot-starter-actuator'
         api 'org.springframework.boot:spring-boot-starter-flyway'
         implementation 'org.springframework.amqp:spring-rabbit'
-        api 'io.github.resilience4j:resilience4j-circuitbreaker:2.3.0'
+        api platform('io.github.resilience4j:resilience4j-bom:2.3.0')
+        api 'io.github.resilience4j:resilience4j-circuitbreaker'
+        api 'io.github.resilience4j:resilience4j-annotations'
+        implementation 'io.github.resilience4j:resilience4j-spring6'
+        implementation 'io.github.resilience4j:resilience4j-micrometer'
+        implementation 'org.aspectj:aspectjweaver'
         runtimeOnly 'org.flywaydb:flyway-database-postgresql'
         runtimeOnly 'org.postgresql:postgresql'
     }
