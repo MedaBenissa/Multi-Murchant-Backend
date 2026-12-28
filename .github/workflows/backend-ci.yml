@@ -55,13 +55,13 @@ jobs:
         if: always()
         with:
           name: junit
-          path: build/reports/tests/test/
+          path: '**/build/reports/tests/test/**'
           retention-days: 7
       - name: Collect verified services
         run: |
           mkdir release
-          for role in api orders billing erp; do
-            cp "services/$role/build/libs/multi-merchant-$role.jar" release/
+          for role in merchants catalog orders payments shipping erp notifications; do
+            cp "services/$role/build/libs/$role.jar" release/
           done
           cd release
           sha256sum *.jar > SHA256SUMS

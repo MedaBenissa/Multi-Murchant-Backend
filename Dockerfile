@@ -1,20 +1,13 @@
-# syntax=docker/dockerfile:1
 FROM eclipse-temurin:26-jdk AS build
-WORKDIR /workspace
-
-COPY gradlew build.gradle settings.gradle ./
-COPY gradle ./gradle
-COPY services ./services
-RUN chmod +x gradlew && ./gradlew --no-daemon dependencies
-
-COPY src ./src
-RUN ./gradlew --no-daemon :bootJar
+WORKDIR /app
+COPY gradlew settings.gradle build.gradle ./
+COPY gradle gradle
+COPY libraries libraries
+COPY services services
+RUN chmod +x gradlew && ./gradlew --no-daemon bootJar --max-workers=2
 
 FROM eclipse-temurin:26-jre
-WORKDIR /app
-RUN useradd --system --uid 10001 --create-home appuser
-COPY --from=build /workspace/build/libs/*-SNAPSHOT.jar /app/app.jar
-
-USER appuser
-EXPOSE 8080
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-Djava.security.egd=file:/dev/./urandom", "-jar", "/app/app.jar"]
+ARG SERVICE
+COPY --from=build /app/services/${SERVICE}/build/libs/${SERVICE}.jar /app.jar
+USER 10001
+ENTRYPOINT ["java","-Xmx192m","-XX:ActiveProcessorCount=2","-jar","/app.jar"]

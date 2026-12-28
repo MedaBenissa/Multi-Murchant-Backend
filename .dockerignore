@@ -1,7 +1,8 @@
+**/build
+**/.gradle
+**/.env*
 .git
-.gradle
 .idea
-build
 database-backups
-.env
-*.iml
+**/*.dump
+**/__pycache__
