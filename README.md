@@ -20,21 +20,7 @@ in named volumes and seeds two shops. Ports bind only to localhost. Local tests 
 a payment simulator, local shipment records, an ERP journal and a test mailbox. No live accounts,
 card numbers or external emails are involved.
 
-### Try checkout in PowerShell
-
-```powershell
-$token = docker compose exec -T orders cat /keys/operator
-$key = [guid]::NewGuid().ToString()
-$headers = @{ Authorization = "Bearer $token"; 'Idempotency-Key' = $key }
-$api = 'http://127.0.0.1:18081/api/v1'
-$body = '{"merchantId":1,"items":[{"productId":1,"quantity":1}]}'
-Invoke-RestMethod -Method Post -Uri "$api/orders" -Headers $headers -ContentType 'application/json' -Body $body
-Invoke-RestMethod -Uri "$api/operations/$key" -Headers $headers
-```
-
-Reuse the same key and body to see the original receipt. Use a new UUID for a new purchase.
-A 202 means processing continues. Poll the operation for the current result. The demo operator
-can manage all test merchants. Keep its token private.
+The demo operator token grants access to all test shops. Keep it private.
 
 ### Repeat the failure demonstration
 
@@ -47,6 +33,25 @@ payment, expires a hold and races two buyers for the last unit.
 
 Stop with `docker compose down`. Named volumes retain data. Use a different Compose project
 name for a clean run, keeping the same project name for the demo commands.
+
+## Stored HTTP responses and safe retries
+
+For each new order or refund, the client generates a UUID and sends it as the
+`Idempotency-Key`. Orders saves the first HTTP status code and JSON receipt
+(`id`, `operationId`, `state`) in PostgreSQL alongside the key and a hash of the request.
+
+Suppose checkout saves a `202 Accepted` receipt with state `PAYMENT_PENDING`, but the
+connection drops before the buyer receives it. The payment then succeeds and the order
+is confirmed.
+
+| Client action | Result |
+|---|---|
+| Retry the same POST with the same key and body | The original `202 Accepted` and `PAYMENT_PENDING` receipt. No second order is created. |
+| Call `GET /api/v1/operations/{uuid}` with that key | The current state, now `CONFIRMED`. |
+| Retry with the same key but a different quantity | `409 Conflict`. The original order stays unchanged. |
+
+If identical requests arrive together, the first receipt saved wins. Use a fresh key for
+each new purchase or refund. See the [API contract](contracts/api-v1.md) for request formats.
 
 ## Architecture
 
