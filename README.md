@@ -6,33 +6,61 @@ A Spring Boot commerce platform for independent merchants. It serves public stor
 
 ## Phase 2 · Payments review
 
-The first extraction runs the existing API and a standalone Java Payments application with
-separate PostgreSQL databases, RabbitMQ and a persistent fake provider. Only the API listens on
-the host. The Compose demo uses synthetic data. No provider account is needed.
+### Online checkout today
+
+The **Checkout and Orders API** is the part of the Spring Boot monolith that handles storefront
+orders. It checks and reserves stock before returning **201 Created** with payment pending.
+Inventory still lives in the same transaction. The standalone **Payments Service** processes
+the charge separately. The storefront can poll the API for the result.
+
+```mermaid
+flowchart TD
+    Store["Storefront"] -->|"HTTP · Place order or check status"| API
+    subgraph Orders["Order processing · monolith"]
+        API["Checkout and Orders API"] -->|"Order, stock and request in one commit"| ODB[("Orders and stock · PostgreSQL")]
+        ODB -->|"Read request outbox"| OW["Order Messaging Worker"]
+        OW -->|"HTTP · Apply payment outcome"| API
+    end
+    OW -->|"Publish payment.request.v1"| Q["RabbitMQ"]
+    Q -->|"Deliver payment.outcome.v1"| OW
+    Q -->|"Deliver payment.request.v1"| PW
+    PW -->|"Publish payment.outcome.v1"| Q
+    subgraph Payments["Payment processing"]
+        PW["Payment Messaging Worker"] -->|"HTTP · Submit operation"| Pay["Payments Service"]
+        Pay -->|"Result and outcome in one commit"| PDB[("Payment ledger · PostgreSQL")]
+        PDB -->|"Read outcome outbox"| PW
+    end
+```
+
+Each worker reads its own database's **outbox** of unsent messages. It marks a message sent
+only after RabbitMQ confirms publication. That confirmation means the broker accepted the
+message. Only a successful payment outcome lets the API mark the order paid.
+
+On the way back, the API records the outcome's event ID in its **inbox** and updates the order
+in one transaction. If a worker crashes before acknowledging delivery, a replay is safe.
+
+### Why checkout can return before payment
+
+| Decision | When it happens | What the shopper sees |
+|---|---|---|
+| Can we reserve the items? | Synchronous stock check under lock during checkout | Out of stock, or a created order with payment pending |
+| Can we collect payment? | Asynchronous request through RabbitMQ. Payments waits for the provider's HTTP response on its own worker. | Pending while processing, then paid on success or cancelled on a confirmed decline |
+| Did a timed-out charge succeed? | Payments looks up the original operation before considering another attempt | Stock stays held while pending or awaiting review |
+
+If RabbitMQ is offline, the committed request stays in the order outbox. If the browser loses
+the checkout response, retry with the same UUID to recover the original receipt.
+See [delivery and recovery](services/payment-service/README.md#delivery-and-recovery) for the two acknowledgements and retry limits.
+
+### Local demo
 
 ```sh
 docker compose up --build
 ```
 
-From another terminal, run `python3 tests/payments_demo.py` (Windows uses `python`). The demo
-temporarily stops the project's RabbitMQ container, submits a duplicate checkout, restarts
-the API, verifies event delivery and exercises provider failure and recovery.
-
-```mermaid
-flowchart TD
-    Buyer[Storefront] --> API[Existing commerce API]
-    API --> Orders[(Order database)]
-    Orders --> Send[Commerce relay]
-    Send --> Q[RabbitMQ]
-    Q --> Receive[Payments relay]
-    Receive --> Payments[Payment service]
-    Payments --> Ledger[(Payments database)]
-    Payments --> Provider[Fake provider]
-    Ledger --> Receive
-    Receive --> Q
-    Q --> Send
-    Send --> API
-```
+Only the API listens on the host. Local demos and tests use synthetic data and a payment
+simulator. No provider account is needed. From another terminal, run `python3 tests/payments_demo.py`
+(Windows uses `python`). The demo temporarily stops RabbitMQ, submits a duplicate checkout,
+restarts the API, verifies event delivery and exercises payment failure and recovery.
 
 [Payment boundaries and failure handling](services/payment-service/README.md) ·
 [Event contract](contracts/payment-v1.schema.json) ·

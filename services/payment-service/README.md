@@ -1,11 +1,59 @@
 # Payments · first extraction
 
 The service is a standalone Spring Boot application. It has no dependency on the root business project.
-The API still owns the order and stock transaction. The new service owns online payment attempts,
-reconciliation, capture and refund decisions. Each application has one local database credential.
-Two instances of the same relay run alongside the owners. Each reads only its own outbox and sends
-incoming messages to its own authenticated HTTP endpoint. This keeps AMQP dependencies out of the
-legacy JVM at the cost of two small processes.
+The **Checkout and Orders API** in the monolith owns the order and stock transaction. The
+**Payments Service** owns online payment attempts, reconciliation, capture and refund decisions.
+The applications have separate databases and credentials.
+
+## Delivery and recovery
+
+The two messaging workers run the same [relay code](../../infrastructure/relay/relay.py) with
+different credentials. Each polls its owner's outbox and forwards incoming messages to the
+owner's authenticated endpoint. These are separate processes so the legacy API can keep its
+existing HTTP and database dependencies.
+
+| Diagram role | Compose service | Responsibility in checkout |
+|---|---|---|
+| Checkout and Orders API | `commerce` | Reserve stock, store the pending order and apply payment outcomes |
+| Order Messaging Worker | `commerce-relay` | Publish requests and deliver outcomes to `POST /internal/v1/payment-outcomes` |
+| Payment Messaging Worker | `payments-relay` | Deliver requests to `POST /internal/v1/operations` and publish outcomes |
+| Payments Service | `payments` | Accept operations, process them in a background job and reconcile uncertain results |
+
+```mermaid
+sequenceDiagram
+    participant O as Orders API
+    participant A as Order worker
+    participant Q as RabbitMQ
+    participant B as Payment worker
+    participant P as Payments
+    Note over O,A: Order, stock and request committed together
+    A->>Q: Publish payment.request.v1
+    Q-->>A: Confirm publication
+    A->>A: Mark request sent
+    Q->>B: Deliver request
+    B->>P: Submit operation over HTTP
+    P-->>B: 202 after operation and inbox commit
+    B-->>Q: Acknowledge request
+    Note over P: Process charge and reconcile if uncertain
+    Note over B,P: Result and outcome committed together
+    B->>Q: Publish payment.outcome.v1
+    Q-->>B: Confirm publication
+    B->>B: Mark outcome sent
+    Q->>A: Deliver outcome
+    A->>O: Apply outcome over HTTP
+    O-->>A: 204 after order and inbox commit
+    A-->>Q: Acknowledge outcome
+```
+
+Publisher confirmation and consumer delivery can overlap. A broker confirmation lets the
+publisher mark the outbox row sent. A consumer acknowledgement lets RabbitMQ remove a delivery.
+If the receiving API is unavailable, the worker confirms publication to a retry queue or dead-letter
+queue before acknowledging the original delivery.
+
+An immediate payment decision would require a different checkout contract. An order
+orchestrator could commit the pending order and reservation, call Payments with a short
+deadline and return the result if available. A timeout would still require a pending response
+and reconciliation by operation ID. A saved request alone cannot tell us whether money moved.
 
 ## Run locally
 
