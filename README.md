@@ -1,69 +1,154 @@
-# Multi Merchant Backend
+# Multi-Merchant Platform
 
-A Spring Boot commerce platform for independent merchants. It serves public storefronts, protects merchant operations with Clerk and membership checks, and coordinates orders, payments, digital delivery, subscriptions, shipping and ERPNext synchronization.
+Seven Java 26 and Spring Boot 4.1 microservices in one Gradle repository. Place an order,
+race two refunds against the same capture, stop RabbitMQ and watch the original events arrive
+after recovery. Each service owns a separate PostgreSQL database and login.
 
-[Frontend](https://github.com/MedaBenissa/Multi-Merchant-Frontend) · [ERPNext OAuth setup](docs/erpnext-oauth-setup.md) · [Sync lifecycle](docs/erpnext-sync-lifecycle.md)
+[API and event contracts](contracts/api-v1.md) · [Failure demo](tests/demo.py) ·
+[Migration and review guide](docs/migration.md)
+
+## Run locally
+
+From the repository root with Docker Compose v2 and Linux containers, run
+
+```sh
+docker compose up --build
+```
+
+The first build downloads the JDK images and Gradle dependencies. The stack generates credentials
+in named volumes and seeds two shops. Ports bind only to localhost. Local tests and demos use
+a payment simulator, local shipment records, an ERP journal and a test mailbox. No live accounts,
+card numbers or external emails are involved.
+
+### Try checkout in PowerShell
+
+```powershell
+$token = docker compose exec -T orders cat /keys/operator
+$key = [guid]::NewGuid().ToString()
+$headers = @{ Authorization = "Bearer $token"; 'Idempotency-Key' = $key }
+$api = 'http://127.0.0.1:18081/api/v1'
+$body = '{"merchantId":1,"items":[{"productId":1,"quantity":1}]}'
+Invoke-RestMethod -Method Post -Uri "$api/orders" -Headers $headers -ContentType 'application/json' -Body $body
+Invoke-RestMethod -Uri "$api/operations/$key" -Headers $headers
+```
+
+Reuse the same key and body to see the original receipt. Use a new UUID for a new purchase.
+A 202 means processing continues. Poll the operation for the current result. The demo operator
+can manage all test merchants. Keep its token private.
+
+### Repeat the failure demonstration
+
+In a second terminal run `python tests/demo.py` (or `python3 tests/demo.py`).
+Use a disposable stack. The script creates orders, temporarily changes provider behavior and
+stops containers. It checks all three pending deliveries for a confirmed order, restarts Orders,
+brings RabbitMQ back, and checks inbox records and downstream effects by event ID. It also
+forces a replay, races refunds, tests a lost payment response, kills Orders during an uncertain
+payment, expires a hold and races two buyers for the last unit.
+
+Stop with `docker compose down`. Named volumes retain data. Use a different Compose project
+name for a clean run, keeping the same project name for the demo commands.
 
 ## Architecture
 
-Four Gradle modules produce independently runnable Spring Boot applications. Only the API accepts HTTP requests. The workers poll shared PostgreSQL tables, so an unavailable provider does not have to run inside the API process.
+Solid arrows are synchronous HTTP. Dashed arrows show asynchronous delivery via RabbitMQ.
+Each service has an embedded Java messaging worker. The shared [runtime](libraries/runtime)
+contains transport, authentication and monitoring code. Business logic stays in the owning service.
 
-| Module | Responsibility | Release artifact |
-| --- | --- | --- |
-| `services/api` | Merchant and storefront endpoints, checkout, webhooks, database migrations | `multi-merchant-api.jar` |
-| `services/orders` | Find overdue bank transfers, lock and recheck each order before cancellation | `multi-merchant-orders.jar` |
-| `services/billing` | Retry payment webhooks, reconcile payments and expire subscriptions | `multi-merchant-billing.jar` |
-| `services/erp` | Claim queued order mappings and synchronize them with ERPNext | `multi-merchant-erp.jar` |
-
-The root project supplies the domain model, transactions, persistence and provider clients to each executable. Checkout, inventory and synchronous payment operations still share transaction boundaries. The services share a schema and should be upgraded together. Run one instance of each worker until duplicate execution across replicas has been tested.
-
-## Get started
-
-Use JDK 26, the included Gradle wrapper and a fresh PostgreSQL 18 database. Run these commands from the repository root. In PowerShell, use `Copy-Item` for `cp` and `.\gradlew.bat` for `./gradlew`.
-
-```sh
-cp .env.example .env
-./gradlew test
-./gradlew bootJar
+```mermaid
+flowchart TD
+    Buyer["Storefront client"] -->|"Place order · check status"| Orders["Orders · saga coordinator"]
+    Orders -->|"Check shop and currency"| Merchant["Merchants"]
+    Orders -->|"Reserve, lock, confirm or release"| Stock["Catalog and Inventory"]
+    Orders -->|"Capture, refund or look up"| Payments["Payments"]
+    Payments -.->|"Payment outcome"| Broker["RabbitMQ"]
+    Broker -.->|"Wake pending saga"| Orders
+    Orders -.->|"Order and refund events"| Broker
+    Broker -.->|"Confirmed orders"| Shipping["Shipping"]
+    Broker -.->|"Invoices and credits"| ERP["ERP"]
+    Broker -.->|"Mailbox deliveries"| Notify["Notifications"]
 ```
 
-The tests use H2 and test-only provider configuration. To start the application, edit the untracked `.env` file before launching. Spring imports it from the current working directory.
+| Service | Port | Data it owns |
+|---|---:|---|
+| [Orders](services/orders) | 18081 | Checkout and refund workflows, client keys, receipts and recovery leases |
+| [Merchants](services/merchants) | 18082 | Shop identity, availability and currency |
+| [Catalog and Inventory](services/catalog) | 18083 | Products, prices, balances and expiring reservations |
+| [Payments](services/payments) | 18084 | Financial operations, provider references, balances and reconciliation |
+| [Shipping](services/shipping) | 18085 | Shipment and dispatch status per order |
+| [ERP](services/erp) | 18086 | Invoices and credit entries keyed by operation |
+| [Notifications](services/notifications) | 18087 | Local email records |
 
-| Setting | Local configuration |
-| --- | --- |
-| Database | Set `SPRING_DATASOURCE_URL` to a JDBC URL such as `jdbc:postgresql://localhost:5432/commerce`, plus `SPRING_DATASOURCE_USERNAME` and `SPRING_DATASOURCE_PASSWORD`. |
-| Schema | The template enables `SPRING_PROFILES_ACTIVE=production`. On an empty database this runs Flyway and validates the schema. Back up an existing database and check its Flyway history before upgrading. |
-| Identity | Configure `CLERK_ISSUER` and `CLERK_JWK_SET_URI` for the same Clerk application as the frontend. Set `CORS_ALLOWED_ORIGINS=http://localhost:5173` for Vite. |
-| Storage | Set the Cloudflare R2 endpoint, key ID, secret, public bucket and public base URL in all processes. Use a separate private bucket for payment proofs. |
-| Integrations | Set the matching master keys and provider credentials for features you enable. For email use `RESEND_API_KEY` and `RESEND_FROM_ADDRESS` with `CUSTOMER_DELIVERY_EMAIL_ENABLED=true`. |
+Catalog and inventory share one transaction so price and stock agree. Orders keeps the
+checkout snapshot and references IDs from other services. Applications never join another
+service's tables. One PostgreSQL server keeps the local footprint small and shares a failure domain.
 
-Never commit `.env` or copy live credentials into test fixtures.
+## How checkout recovers
 
-### Run locally as one process
-
-```sh
-./gradlew :bootRun
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING
+    PENDING --> RESERVED: Basket available
+    PENDING --> CANCELLED: Shop or stock unavailable
+    RESERVED --> CANCELLED: Hold expired
+    RESERVED --> PAYMENT_PENDING: Hold locked
+    PAYMENT_PENDING --> REVIEW: Unresolved after 12 attempts
+    REVIEW --> PAID: Verified capture
+    REVIEW --> RELEASING: Verified decline
+    PAYMENT_PENDING --> PAID: Capture confirmed
+    PAYMENT_PENDING --> RELEASING: Declined
+    PAID --> CONFIRMED: Inventory committed
+    RELEASING --> CANCELLED: Inventory released
 ```
 
-The root task includes all three workers. The existing Dockerfile also builds this combined application. The API defaults to port 8080. With the production profile, check `http://localhost:8080/actuator/health`. Without it the management port defaults to 8081. Set a management bind address only when using a separate port.
+1. **Accept once.** Orders stores a client UUID, request hash and workflow. The first receipt
+   committed for the key wins concurrent races. A changed request returns 409.
+2. **Reserve atomically.** Catalog groups repeated lines, locks products in ID order, checks
+   every balance and batches the updates. An unclaimed hold expires after five minutes.
+   Locking the hold before the payment call prevents expiry while funds are uncertain.
+3. **Collect payment.** Orders checks the operation ID and issues a capture only when absent.
+   Payments stores UNKNOWN before provider I/O. A lost reply triggers a lookup with the original
+   reference. Only an authoritative ABSENT permits re-submission with the same key.
+4. **Finish or compensate.** A verified decline releases stock. A successful capture commits
+   inventory. If confirmation is unavailable, the PAID workflow retries that step. A separate
+   refund uses its own UUID and locks the successful capture. All non-declined refunds count
+   toward the cap, including unresolved requests. Refunds never automatically restock goods.
+5. **Notify after commit.** Orders writes terminal state and one outbox row per destination in
+   one transaction. Workers claim due rows with SKIP LOCKED, publish persistent messages with
+   mandatory routing and wait for confirms. A crash can cause another delivery. Consumers commit
+   their inbox and business changes together before acknowledging. Retries wait 2, 8 and 30
+   seconds and then move to the destination's dead-letter queue.
 
-### Run as separate services
+No database transaction spans a remote HTTP request. The saga uses expiring claims and conditional
+updates so a late worker cannot overwrite a more recent claim. A broker notification can speed
+up recovery. A scheduled lookup also runs when the broker is unavailable.
 
-Start the API first and wait for a healthy response so Flyway can finish. Launch the other commands in separate terminals with the same database and provider settings. Workers start without HTTP listeners and disable schema changes.
+## When dependencies fail
 
-```sh
-java -jar services/api/build/libs/multi-merchant-api.jar
-java -jar services/orders/build/libs/multi-merchant-orders.jar
-java -jar services/billing/build/libs/multi-merchant-billing.jar
-java -jar services/erp/build/libs/multi-merchant-erp.jar
-```
+| Failure | Customer-visible result | Recovery |
+|---|---|---|
+| Orders or its database unavailable | No dependable receipt | Retry with the original UUID |
+| Merchants or Catalog unreachable | Pending | Resume the saved step after backoff |
+| Stock unavailable | Cancelled | No charge submitted |
+| Payments or provider times out | Pending, then review if unresolved | Retain stock and reconcile the original reference |
+| Confirmed decline | Cancelled once stock returns | Retry release idempotently |
+| RabbitMQ offline | Checkout can complete | Unsent events accumulate and drain on recovery |
+| Shipping, ERP or Notifications offline | Downstream records appear later | Durable queues retain work, inspect dead letters for failed handlers |
 
-Stop the combined process before starting the separate services to avoid running jobs twice. Budget database connections across all four processes using `DB_MAX_POOL_SIZE` and `DB_MIN_IDLE`.
+Check `GET /actuator/health`, authenticated `GET /api/v1/monitor` on each port and
+`GET /api/v1/sagas` on Orders. Use `docker compose logs -f orders payments` to follow an
+operation UUID. Each dependency has an independent Resilience4j circuit. A single half-open probe checks
+recovery. [Orders policies](services/orders/src/main/resources/application.yml) configure
+Merchants (75% of 4), Catalog (100% of 3) and Payments (50% of 6, minimum 4 calls).
+The [provider](services/payments/src/main/resources/application.yml) uses 75% of 4 with a
+minimum of 3 calls. [RabbitMQ](libraries/runtime/src/main/resources/runtime.properties) uses
+three consecutive failures. Catalog waits three seconds before probing, the others five.
+Database access failures do not count as broker failures. Inspect Micrometer state at
+`GET /actuator/metrics/resilience4j.circuitbreaker.state` with that service's internal token. Never force a pending payment to success.
+The [runbook](docs/migration.md) covers manual reconciliation and demo limits.
 
-## Tests and delivery
+## Verification
 
-Pull requests to `main` and pushes to `main` run JUnit tests, build the JARs, and run a PostgreSQL smoke test. The tests cover merchant isolation, payment expiry, rate limits, webhook retries, ERPNext and shipping. The smoke test boots all four JARs together, checks health and verifies that the merchant endpoint rejects an unauthenticated request. External provider calls are outside the smoke test.
-
-To repeat the smoke test, use Python 3 and a **disposable local database**. Export `SPRING_DATASOURCE_URL` beginning with `jdbc:postgresql://127.0.0.1:`, username and password in your shell. Run `python3 .github/scripts/smoke.py` after building. The test applies migrations and uses port 18080.
-
-The public repository also runs CodeQL. Push a reviewed version tag such as `v1.0.0` to publish the four tested JARs and `SHA256SUMS` to GitHub Releases. Verify downloaded artifacts with `sha256sum --check SHA256SUMS`. Deploy the API before the workers. Roll back to a matched set of JARs only after checking schema compatibility. The workflow does not modify live infrastructure.
+Run `./gradlew test bootJar` (Windows `.\gradlew.bat test bootJar`) with JDK 26.
+CI runs the additional PostgreSQL ledger suite, synthetic data import, Docker failure demo and
+CodeQL. The [build](build.gradle) produces one executable JAR per service. No query-count or
+latency improvements are claimed without benchmarks.

@@ -1,88 +1,44 @@
 plugins {
-    id 'java'
-    id 'org.springframework.boot' version '4.1.0'
-    id 'io.spring.dependency-management' version '1.1.7'
+    id 'org.springframework.boot' version '4.1.0' apply false
+    id 'io.spring.dependency-management' version '1.1.7' apply false
 }
 
-group = 'com.platform'
-version = '0.0.1-SNAPSHOT'
-description = 'Multi Merchant commerce platform'
-
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(26)
-    }
-}
-
-repositories {
-    mavenCentral()
-}
-
-dependencies {
-    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
-    implementation 'org.springframework.boot:spring-boot-starter-security'
-    implementation 'org.springframework.boot:spring-boot-starter-oauth2-resource-server'
-    implementation 'org.springframework.boot:spring-boot-starter-validation'
-    implementation 'org.springframework.boot:spring-boot-starter-webmvc'
-    implementation 'org.springframework.boot:spring-boot-starter-actuator'
-    implementation 'org.springframework.boot:spring-boot-starter-flyway'
-    implementation 'org.flywaydb:flyway-database-postgresql'
-    implementation "software.amazon.awssdk:s3"
-    implementation platform("software.amazon.awssdk:bom:2.48.0")
-    compileOnly 'org.projectlombok:lombok'
-    annotationProcessor 'org.projectlombok:lombok'
-    testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
-    testImplementation 'org.springframework.boot:spring-boot-starter-security-test'
-    testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
-    testCompileOnly 'org.projectlombok:lombok'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-    testRuntimeOnly 'com.h2database:h2'
-    runtimeOnly 'org.postgresql:postgresql'
-    testAnnotationProcessor 'org.projectlombok:lombok'
-}
-
-tasks.named('test') {
-    useJUnitPlatform()
-}
-
-springBoot.mainClass = 'com.platform.name.NameApplication'
-
-// Each deployable depends on the shared commerce library, never on a sibling.
-configure(project(':services').subprojects) {
-    apply plugin: 'java'
-    apply plugin: 'org.springframework.boot'
+subprojects {
+    apply plugin: 'java-library'
     apply plugin: 'io.spring.dependency-management'
-
     java.toolchain.languageVersion = JavaLanguageVersion.of(26)
     repositories { mavenCentral() }
+    dependencyManagement {
+        imports { mavenBom org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES }
+    }
     dependencies {
-        implementation project(':')
-        implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
-        compileOnly 'org.projectlombok:lombok'
-        annotationProcessor 'org.projectlombok:lombok'
+        testImplementation 'org.springframework.boot:spring-boot-starter-test'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     }
-    springBoot.mainClass = 'com.platform.launch.WorkerApplication'
-    tasks.named('bootJar') {
-        archiveFileName = "multi-merchant-${project.name}.jar"
+    tasks.named('test') { useJUnitPlatform() }
+    tasks.withType(JavaCompile).configureEach { options.compilerArgs.add('-parameters') }
+}
+
+project(':runtime') {
+    dependencies {
+        api 'org.springframework.boot:spring-boot-starter-webmvc'
+        api 'org.springframework.boot:spring-boot-starter-jdbc'
+        api 'org.springframework.boot:spring-boot-starter-actuator'
+        api 'org.springframework.boot:spring-boot-starter-flyway'
+        implementation 'org.springframework.amqp:spring-rabbit'
+        api platform('io.github.resilience4j:resilience4j-bom:2.3.0')
+        api 'io.github.resilience4j:resilience4j-circuitbreaker'
+        api 'io.github.resilience4j:resilience4j-annotations'
+        implementation 'io.github.resilience4j:resilience4j-spring6'
+        implementation 'io.github.resilience4j:resilience4j-micrometer'
+        implementation 'org.aspectj:aspectjweaver'
+        runtimeOnly 'org.flywaydb:flyway-database-postgresql'
+        runtimeOnly 'org.postgresql:postgresql'
     }
 }
 
-configurations {
-    embeddedWorkers { transitive = false }
-    mockitoAgent { transitive = false }
-}
-
-dependencies {
-    ['billing', 'orders', 'erp'].each { service ->
-        embeddedWorkers project(":services:$service")
-        testImplementation project(":services:$service")
-    }
-    mockitoAgent 'org.mockito:mockito-core'
-}
-
-// Preserve the original single-process deployment and developer workflow.
-tasks.named('bootRun') { classpath configurations.embeddedWorkers }
-tasks.named('bootJar') { classpath configurations.embeddedWorkers }
-tasks.named('test') {
-    jvmArgs "-javaagent:${configurations.mockitoAgent.singleFile}"
+configure(subprojects.findAll { it.name != 'runtime' }) {
+    apply plugin: 'org.springframework.boot'
+    dependencies { implementation project(':runtime') }
+    tasks.named('bootJar') { archiveFileName = "${project.name}.jar" }
 }

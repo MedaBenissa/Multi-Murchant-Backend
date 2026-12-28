@@ -1,2 +1,8 @@
 rootProject.name = 'multi-merchant'
-include 'services:api', 'services:orders', 'services:billing', 'services:erp'
+include 'runtime'
+project(':runtime').projectDir = file('libraries/runtime')
+
+['merchants','catalog','orders','payments','shipping','erp','notifications'].each { name ->
+    include name
+    project(":$name").projectDir = file("services/$name")
+}

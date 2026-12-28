@@ -1,0 +1,18 @@
+spring:
+  application:
+    name: payments
+  config:
+    import: "classpath:runtime.properties,configtree:/keys/"
+
+PROVIDER_URL: http://provider:8090
+PROVIDER_TOKEN: ${provider}
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      provider:
+        sliding-window-size: 4
+        minimum-number-of-calls: 3
+        failure-rate-threshold: 75
+        wait-duration-in-open-state: 5s
+        permitted-number-of-calls-in-half-open-state: 1

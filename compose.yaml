@@ -1,0 +1,141 @@
+name: merchant-platform-v1
+services:
+  bootstrap:
+    image: alpine:3.22
+    command: ["sh", "/bootstrap.sh"]
+    volumes:
+      - ./infrastructure/bootstrap.sh:/bootstrap.sh:ro
+      - db-keys:/keys/db
+      - rabbit-keys:/keys/rabbit
+      - provider-keys:/keys/provider
+      - merchants-keys:/keys/merchants
+      - catalog-keys:/keys/catalog
+      - orders-keys:/keys/orders
+      - payments-keys:/keys/payments
+      - shipping-keys:/keys/shipping
+      - erp-keys:/keys/erp
+      - notifications-keys:/keys/notifications
+
+  db:
+    image: postgres:18
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+    environment:
+      POSTGRES_PASSWORD_FILE: /keys/admin
+    volumes:
+      - db-keys:/keys:ro
+      - pgdata:/var/lib/postgresql
+      - ./infrastructure/init.sh:/docker-entrypoint-initdb.d/10-databases.sh:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 45
+
+  rabbit:
+    image: rabbitmq:4-management
+    hostname: merchant-broker
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export RABBITMQ_DEFAULT_USER=platform RABBITMQ_DEFAULT_PASS=$$(cat /keys/broker)
+        exec docker-entrypoint.sh rabbitmq-server
+    volumes: [rabbit-keys:/keys:ro, messages:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 8s
+      retries: 30
+
+  # Test fixture only. Its transaction log survives a lost HTTP response and restarts.
+  provider:
+    image: eclipse-temurin:26-jdk
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+    command: ["java","-Xmx96m","/Provider.java"]
+    volumes:
+      - ./tests/Provider.java:/Provider.java:ro
+      - provider-keys:/keys:ro
+      - provider-data:/data
+
+  merchants:
+    build:
+      context: .
+      args: {SERVICE: merchants}
+    environment: {SPRING_FLYWAY_LOCATIONS: 'classpath:db/migration,classpath:db/shared,classpath:db/demo'}
+    depends_on:
+      db: {condition: service_healthy}
+    ports: ["127.0.0.1:18082:8080"]
+    volumes: [merchants-keys:/keys:ro]
+
+  catalog:
+    build:
+      context: .
+      args: {SERVICE: catalog}
+    environment: {SPRING_FLYWAY_LOCATIONS: 'classpath:db/migration,classpath:db/shared,classpath:db/demo'}
+    depends_on:
+      db: {condition: service_healthy}
+    ports: ["127.0.0.1:18083:8080"]
+    volumes: [catalog-keys:/keys:ro]
+
+  orders:
+    build:
+      context: .
+      args: {SERVICE: orders}
+    depends_on:
+      db: {condition: service_healthy}
+    ports: ["127.0.0.1:18081:8080"]
+    volumes: [orders-keys:/keys:ro]
+
+  payments:
+    build:
+      context: .
+      args: {SERVICE: payments}
+    depends_on:
+      db: {condition: service_healthy}
+    ports: ["127.0.0.1:18084:8080"]
+    volumes: [payments-keys:/keys:ro]
+
+  shipping:
+    build:
+      context: .
+      args: {SERVICE: shipping}
+    depends_on:
+      db: {condition: service_healthy}
+    ports: ["127.0.0.1:18085:8080"]
+    volumes: [shipping-keys:/keys:ro]
+
+  erp:
+    build:
+      context: .
+      args: {SERVICE: erp}
+    depends_on:
+      db: {condition: service_healthy}
+    ports: ["127.0.0.1:18086:8080"]
+    volumes: [erp-keys:/keys:ro]
+
+  notifications:
+    build:
+      context: .
+      args: {SERVICE: notifications}
+    depends_on:
+      db: {condition: service_healthy}
+    ports: ["127.0.0.1:18087:8080"]
+    volumes: [notifications-keys:/keys:ro]
+
+volumes:
+  pgdata:
+  messages:
+  provider-data:
+  db-keys:
+  rabbit-keys:
+  provider-keys:
+  merchants-keys:
+  catalog-keys:
+  orders-keys:
+  payments-keys:
+  shipping-keys:
+  erp-keys:
+  notifications-keys:

@@ -38,3 +38,9 @@ out/
 
 ### VS Code ###
 .vscode/
+
+/database-backups/
+*.dump
+
+__pycache__/
+*.pyc

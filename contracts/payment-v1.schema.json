@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Payments v1 command and outcome",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "type",
+    "eventId",
+    "operation"
+  ],
+  "properties": {
+    "type": {
+      "enum": [
+        "payment.request.v1",
+        "payment.outcome.v1"
+      ]
+    },
+    "eventId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "merchantId",
+        "operationId",
+        "kind",
+        "subject",
+        "subjectId",
+        "captureId",
+        "amount",
+        "currency",
+        "correlationId"
+      ],
+      "properties": {
+        "merchantId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "operationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "kind": {
+          "enum": [
+            "CAPTURE",
+            "REFUND"
+          ]
+        },
+        "subject": {
+          "enum": [
+            "ORDER",
+            "SUBSCRIPTION"
+          ]
+        },
+        "subjectId": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "captureId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "amount": {
+          "type": "number",
+          "multipleOf": 0.01,
+          "exclusiveMinimum": 0
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "correlationId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "state": {
+      "enum": [
+        "SUCCEEDED",
+        "DECLINED",
+        "REVIEW"
+      ]
+    },
+    "refunded": {
+      "type": "number",
+      "minimum": 0
+    }
+  },
+  "if": {
+    "properties": {
+      "type": {
+        "const": "payment.outcome.v1"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "state",
+      "refunded"
+    ]
+  },
+  "else": {
+    "properties": {
+      "state": false,
+      "refunded": false
+    }
+  }
+}
