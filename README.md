@@ -30,6 +30,8 @@ flowchart TD
         Pay -->|"Result and outcome in one commit"| PDB[("Payment ledger · PostgreSQL")]
         PDB -->|"Read outcome outbox"| PW
     end
+    style Orders fill:none,stroke:none
+    style Payments fill:none,stroke:none
 ```
 
 Each worker reads its own database's **outbox** of unsent messages. It marks a message sent
