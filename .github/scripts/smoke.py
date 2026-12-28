@@ -76,3 +76,8 @@ def main():
 
 if __name__ == "__main__":
     main()
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        subprocess.run(["./gradlew", ":payment-service:test", "--rerun"], check=True,
+                       env=dict(os.environ, LEDGER_TEST_URL=os.environ["SPRING_DATASOURCE_URL"],
+                                PGUSER=os.environ["SPRING_DATASOURCE_USERNAME"],
+                                PGPASSWORD=os.environ["SPRING_DATASOURCE_PASSWORD"]))

@@ -1,2 +1,6 @@
 rootProject.name = 'multi-merchant'
 include 'services:api', 'services:orders', 'services:billing', 'services:erp'
+
+// Deliberately outside :services' legacy dependency on the shared monolith.
+include 'payment-service'
+project(':payment-service').projectDir = file('services/payment-service')
