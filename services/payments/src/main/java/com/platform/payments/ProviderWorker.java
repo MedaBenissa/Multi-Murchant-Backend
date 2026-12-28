@@ -66,7 +66,7 @@ class ProviderWorker {
             }
             // An open hosted session is healthy and may last an hour.
             if ("WAITING".equals(result)) {
-                ledger.finish(work, "UNKNOWN", 5);
+                ledger.waitForBuyer(work);
                 return;
             }
             if ("UNKNOWN".equals(result) && work.attempts() >= 12) result = "REVIEW";

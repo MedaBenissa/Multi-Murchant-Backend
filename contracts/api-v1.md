@@ -8,9 +8,9 @@ with access to all test stores. Health probes at /actuator/health need no token.
 |---|---|---|
 | 18082 | GET /api/v1/merchants | Up to 100 stores |
 | 18082 | GET /api/v1/merchants/{id} | Store by numeric ID |
-| 18082 | POST /api/v1/merchants | `{"slug":"echo","name":"Echo","currency":"EUR"}` → 201 or duplicate slug 409 |
+| 18082 | POST /api/v1/merchants | `{"slug":"echo","name":"Echo","currency":"EUR"}` returns 201 or duplicate slug 409 |
 | 18083 | GET /api/v1/merchants/{id}/products | Up to 100 products including available stock |
-| 18083 | POST /api/v1/merchants/{id}/products | `{"name":"Cable","stock":7,"price":5.50}` → 201 |
+| 18083 | POST /api/v1/merchants/{id}/products | `{"name":"Cable","stock":7,"price":5.50}` returns 201 |
 | 18081 | POST /api/v1/orders | `{"merchantId":1,"items":[{"productId":1,"quantity":1}]}` |
 | 18081 | POST /api/v1/orders/{id}/refunds | `{"amount":3.50}` for a confirmed order, fresh UUID |
 | 18081 | GET /api/v1/operations/{uuid} | Current operation state, amount, attempt count and timestamps |
@@ -20,6 +20,44 @@ with access to all test stores. Health probes at /actuator/health need no token.
 | 18086 | GET /api/v1/entries | Query merchantId and orderId for invoices and credits |
 | 18087 | GET /api/v1/emails | Query merchantId and orderId for local deliveries |
 | All seven | GET /api/v1/monitor | Publisher circuit, dead-letter count and age of unsent work |
+
+## Storefront checkout
+
+The React build uses the same origin on port 8080. Nginx strips `/gateway` and forwards
+only the public storefront routes to Orders. No operator credentials go to the storefront.
+
+| Method and path after the proxy | Contract |
+|---|---|
+| GET /api/public/storefronts/{slug} | Active merchant, default published theme and up to 100 physical products |
+| POST /api/public/storefronts/{slug}/orders | Basket and delivery details below. Requires two independent client-generated UUIDs. |
+| GET /api/public/storefronts/{slug}/orders/{uuid} | Current order ID, state, amount and currency, plus a Stripe `checkoutUrl` when available. Requires the original private token. |
+
+Send the operation UUID in `Idempotency-Key` and a separate random UUID v4 in
+`X-Checkout-Token`. Save both before the first POST. Retries reuse both and the same body.
+A different token cannot read the order. The server stores its hash. Never put the token
+in URLs, logs or broker payloads. Treat the Checkout URL as private.
+
+```json
+{
+  "items": [{"productId": 2, "quantity": 1}],
+  "delivery": {
+    "name": "Test Buyer",
+    "phone": "+12025550123",
+    "city": "Example",
+    "area": "West",
+    "address": "Test address"
+  }
+}
+```
+
+All delivery fields are required, up to 100 characters each. Use fictional data in the demo.
+Orders derives the merchant from the URL and obtains prices from Catalog. A confirmed
+order event may contain `data.items` with product ID, name, unit price and quantity.
+Events created before this change have no item snapshot and cannot start external exports.
+Shipping retrieves the delivery address from Orders through authenticated
+`GET /internal/v1/delivery/{merchant}/{order}` only during an explicit shipment request.
+
+See [provider configuration and export requests](../docs/integrations.md).
 
 ## Order and refund writes
 

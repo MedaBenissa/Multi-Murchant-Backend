@@ -2,20 +2,25 @@
 
 ## Scope and fallback
 
-The seven-service demo deliberately has a new HTTP contract. The previous frontend requires
-an adapter or changes to its endpoints and authentication. The old application is preserved at
+The React public storefront uses the service API in the Compose build. The original dashboard
+and custom domains still need the old HTTP contract and Clerk. The old application is preserved at
 [29a78c7](https://github.com/Multi-Merchant-Platform/Multi-Murchant-Backend/commit/29a78c776942d23d5220f1324e6d3e00a2d7f46e).
 [635beaf](https://github.com/Multi-Merchant-Platform/Multi-Murchant-Backend/commit/635beaf37dd8467329f3eadcf2ec353ada1afc8e)
 has the same application source with the database dump removed from the working tree.
 Use a separate checkout for comparisons. Never load an earlier database volume into this stack.
 
-The previous Clerk login, merchant role policies, storefront designer, subscriptions, image and
-digital delivery, manual bank proofs, hosted payment links, live Darb and ERPNext clients stay
-in that revision. The new demo exercises a physical order, capture, refund and downstream
-processing. It does not route live transactions. The demo token grants access across shops.
-Services use HTTP over the Compose network with per-destination credentials and a shared local
-broker account. A public deployment needs real user and tenant authorization, TLS, broker ACLs
-and managed secrets.
+The original revision includes Clerk, merchant roles, the designer, subscriptions, digital
+delivery, bank proofs and EzonePay. The current checkout uses the default storefront layout,
+physical products, a local simulator or Stripe test mode, and operator-triggered ERPNext and
+Darb exports. Historical EzonePay rows never become Stripe transactions. See the
+[integration guide](integrations.md) for what each adapter supports.
+
+Flyway upgrades the individual service databases. Existing operations retain the simulator
+provider. Existing orders have no delivery details or price snapshots. No external records are
+created by migration. Use a separate Compose project and fresh volumes when switching modes.
+The demo operator can access all shops and the local broker uses a shared account. Public
+hosting would need tenant authorization, TLS, broker ACLs, managed secrets, request throttling,
+and a policy for customer addresses and session links.
 
 ## Offline data rehearsal
 
@@ -23,7 +28,7 @@ Fresh demo volumes apply Flyway seeds automatically. Skip this section for norma
 For an offline rehearsal, use a sanitized snapshot at the original schema version and fresh,
 empty owner databases. Disable the two Compose SPRING_FLYWAY_LOCATIONS overrides so Flyway
 runs only db/shared and db/migration. Run migrations, stop application writers and take backups.
-Use Python with psycopg 3.2.9. Provide OFFLINE_SOURCE and OFFLINE_TARGET through protected
+Use Python with psycopg 3.3.11. Provide OFFLINE_SOURCE and OFFLINE_TARGET through protected
 libpq connection settings. The source must be read-only. Point the target at just one owner.
 
 Run `python infrastructure/migrate.py merchants`, then repeat with the matching target for
@@ -51,7 +56,7 @@ individually before switching writers. Reverting code cannot undo money movement
 
 - Use the original UUID to query an operation. Pending sagas resume from their last committed
   step. A lost lease becomes reclaimable after 25 seconds. During provider downtime, payment
-  lookups back off with jitter. Only the simulator promises a durable authoritative ABSENT.
+  lookups back off with jitter. Only the simulator promises a durable authoritative ABSENT. Stripe uses stored object IDs and a bounded search by operation metadata. If the lookup is ambiguous, keep the operation in review.
 - Investigate REVIEW by matching the original merchant, UUID, amount and currency against
   the provider record. After restoring provider access, request another lookup with
   `PUT /internal/v1/operations/{merchant}/{key}/reconcile` using the Payments inbound credential.

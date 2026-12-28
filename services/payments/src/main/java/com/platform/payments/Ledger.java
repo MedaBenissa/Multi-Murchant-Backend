@@ -16,10 +16,10 @@ class Ledger {
     private final JdbcTemplate db;
     private final ObjectMapper json;
 
-    @Value("${payments.mode:simulator}")
-    private String mode = "simulator";
+    private final String mode;
 
-    Ledger(JdbcTemplate db, ObjectMapper json) {
+    Ledger(JdbcTemplate db, ObjectMapper json, @Value("${payments.mode:simulator}") String mode) {
+        this.mode = mode;
         this.db = db;
         this.json = json;
     }
@@ -100,6 +100,14 @@ class Ledger {
                 rs.getLong("subject_id"), rs.getObject("capture_id", UUID.class), rs.getBigDecimal("amount"),
                 rs.getString("currency"), rs.getObject("correlation_id", UUID.class)), token,
                 rs.getInt("attempts"),rs.getString("provider")), merchant,merchant,operation,token).stream().findFirst();
+    }
+
+    // A customer viewing Stripe Checkout is not a failed reconciliation attempt.
+    public void waitForBuyer(Work work) {
+        db.update("""
+                update operations set claim=null,attempts=1,next_attempt=now()+interval '5 seconds'
+                where merchant_id=? and operation_id=? and claim=? and state='UNKNOWN' and external_id is not null
+                """,work.operation().merchantId(),work.operation().operationId(),work.claim());
     }
 
     @Transactional

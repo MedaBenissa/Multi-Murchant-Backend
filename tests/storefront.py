@@ -1,4 +1,4 @@
-"""Exercise the actual Vite bundle, public proxy and all three delivery records on disposable CI."""
+"""Exercise the actual Vite bundle, public proxy and partner snapshots on disposable CI."""
 import json
 import os
 from playwright.sync_api import sync_playwright
@@ -10,6 +10,11 @@ with sync_playwright() as pw:
     page = browser.new_page()
     page.on("pageerror", lambda e: print("Storefront error", str(e)[:160]))
     base = "http://localhost:8080"
+    page.on("response", lambda r: print("Storefront HTTP",r.status,r.request.method,flush=True)
+            if "/gateway/" in r.url else None)
+    shop=page.request.get(base+"/gateway/api/public/storefronts/demo")
+    assert shop.status==200, shop.status
+    assert any(p["id"]==2 and p["stockQuantity"]>0 for p in shop.json()["products"])
     page.goto(base + "/store/demo/products/product-2")
     page.locator(".sf-product-add").click()
     page.wait_for_function("() => Object.keys(localStorage).some(k => k.startsWith('storefront-cart') && localStorage[k].includes('productId'))")
