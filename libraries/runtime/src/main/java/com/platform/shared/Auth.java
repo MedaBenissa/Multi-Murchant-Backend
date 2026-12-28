@@ -30,7 +30,8 @@ class Auth extends OncePerRequestFilter {
         if (key == null || !key.matches("[a-zA-Z0-9-]{1,64}")) key = UUID.randomUUID().toString();
         response.setHeader("X-Correlation-Id", key);
         try (var ignored = MDC.putCloseable("correlationId",key)) {
-            if (!uri.equals("/actuator/health")) {
+            boolean storefront = uri.matches("/api/public/storefronts/[a-z0-9-]{2,64}(/orders(/[0-9a-f-]{36})?)?");
+            if (!uri.equals("/actuator/health") && !storefront) {
                 String token = uri.startsWith("/api/v1/") ? demo : internal;
                 String auth = request.getHeader("Authorization");
                 if (auth == null || !MessageDigest.isEqual(("Bearer " + token).getBytes(StandardCharsets.UTF_8),

@@ -1,5 +1,6 @@
 package com.platform.payments;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -15,13 +16,16 @@ class Ledger {
     private final JdbcTemplate db;
     private final ObjectMapper json;
 
+    @Value("${payments.mode:simulator}")
+    private String mode = "simulator";
+
     Ledger(JdbcTemplate db, ObjectMapper json) {
         this.db = db;
         this.json = json;
     }
 
     record Receipt(int status, String body) {}
-    record Work(Operation operation, UUID claim, int attempts) {}
+    record Work(Operation operation, UUID claim, int attempts, String provider) {}
     record Outcome(UUID eventId, String type, Operation operation, String state, BigDecimal refunded) {}
 
     @Transactional
@@ -51,10 +55,10 @@ class Ledger {
         String body = json.writeValueAsString(Map.of("operationId", op.operationId(), "status", "ACCEPTED"));
         int created = db.update("""
                 insert into operations (merchant_id,operation_id,kind,subject,subject_id,capture_id,
-                  amount,currency,request_hash,response,http_status,state,correlation_id)
-                values (?,?,?,?,?,?,?,?,?,?,202,'QUEUED',?) on conflict do nothing
+                  amount,currency,request_hash,response,http_status,state,correlation_id,provider)
+                values (?,?,?,?,?,?,?,?,?,?,202,'QUEUED',?,?) on conflict do nothing
                 """, op.merchantId(), op.operationId(), op.kind(), op.subject(), op.subjectId(),
-                op.captureId(), op.amount(), op.currency(), op.fingerprint(), body, op.correlationId());
+                op.captureId(), op.amount(), op.currency(), op.fingerprint(), body, op.correlationId(),mode);
         if (created != 1) throw conflict();
         if (!received(eventId)) throw conflict();
         return new Receipt(202, body);
@@ -67,8 +71,8 @@ class Ledger {
     private void lockCapture(Operation op) {
         if (db.queryForList("""
                 select operation_id from operations where merchant_id=? and operation_id=? and kind='CAPTURE'
-                  and state='SUCCEEDED' and subject=? and subject_id=? and currency=? for update
-                """, op.merchantId(), op.captureId(), op.subject(), op.subjectId(), op.currency()).isEmpty()) {
+                  and state='SUCCEEDED' and subject=? and subject_id=? and currency=? and provider=? for update
+                """, op.merchantId(), op.captureId(), op.subject(), op.subjectId(), op.currency(),mode).isEmpty()) {
             throw conflict();
         }
     }
@@ -95,7 +99,7 @@ class Ledger {
                 rs.getObject("operation_id", UUID.class), rs.getString("kind"), rs.getString("subject"),
                 rs.getLong("subject_id"), rs.getObject("capture_id", UUID.class), rs.getBigDecimal("amount"),
                 rs.getString("currency"), rs.getObject("correlation_id", UUID.class)), token,
-                rs.getInt("attempts")), merchant,merchant,operation,token).stream().findFirst();
+                rs.getInt("attempts"),rs.getString("provider")), merchant,merchant,operation,token).stream().findFirst();
     }
 
     @Transactional
@@ -103,9 +107,11 @@ class Ledger {
         Operation op = work.operation();
         if ("REFUND".equals(op.kind())) lockCapture(op);
         if (db.update("""
-                update operations set state=?,claim=null,next_attempt=now()+? * interval '1 second'
+                update operations set state=?,claim=null,
+                    checkout_url=case when ?='UNKNOWN' then checkout_url else null end,
+                    next_attempt=now()+? * interval '1 second'
                 where merchant_id=? and operation_id=? and claim=? and state='UNKNOWN'
-                """, result, delay, op.merchantId(), op.operationId(), work.claim()) == 0) return;
+                """, result, result, delay, op.merchantId(), op.operationId(), work.claim()) == 0) return;
         if ("UNKNOWN".equals(result)) return;
         BigDecimal refunded = db.queryForObject("""
                 select coalesce(sum(amount),0) from operations where merchant_id=? and capture_id=?

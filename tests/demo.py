@@ -76,6 +76,8 @@ def key():
 
 def main():
     global TOKEN
+    if compose("exec","-T","payments","printenv","PAYMENTS_MODE") != "simulator":
+        raise SystemExit("The outage demo requires a disposable simulator stack")
     for service in PORT:
         wait(service, lambda: api(service, "/actuator/health")[0] == 200, 200)
     TOKEN = compose("exec", "-T", "orders", "cat", "/keys/operator")

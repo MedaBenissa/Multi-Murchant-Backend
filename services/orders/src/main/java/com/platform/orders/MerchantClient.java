@@ -16,6 +16,10 @@ class MerchantClient {
         this.token = token;
     }
 
+    public ServiceHttp.Reply shop(String slug, UUID key) throws Exception {
+        return http.call("merchants",token,"GET","stores/" + slug,key,null);
+    }
+
     public ServiceHttp.Reply find(long merchant, UUID key) throws Exception {
         return http.call("merchants", token, "GET", "merchants/" + merchant, key, null);
     }

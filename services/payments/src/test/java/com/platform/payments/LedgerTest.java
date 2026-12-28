@@ -28,6 +28,7 @@ class LedgerTest {
         try (var pool = Executors.newFixedThreadPool(8)) {
             var ds = source("?currentSchema=" + schema);
             new ResourceDatabasePopulator(new ClassPathResource("db/migration/V1__payments.sql"),
+                    new ClassPathResource("db/migration/V3__provider_references.sql"),
                     new ClassPathResource("db/shared/V0_1__delivery.sql")).execute(ds);
             var tx = new TransactionTemplate(new DataSourceTransactionManager(ds));
             var db = new JdbcTemplate(ds);

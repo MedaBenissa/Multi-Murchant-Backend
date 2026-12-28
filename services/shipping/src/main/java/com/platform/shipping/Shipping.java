@@ -13,6 +13,7 @@ class Shipping implements EventHandler {
 
     @Override public void accept(JsonNode body) {
         var event=OrderEvent.read(body);
+        ExportJournal.record(db,event,body.path("data").path("items"));
         db.update("""
                 insert into shipments(merchant_id,order_id,tracking_reference,status) values (?,?,?,'READY')
                 on conflict (merchant_id,order_id) do nothing

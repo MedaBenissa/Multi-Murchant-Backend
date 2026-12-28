@@ -16,6 +16,10 @@ class InventoryClient {
         this.token = token;
     }
 
+    public ServiceHttp.Reply products(long merchant, UUID key) throws Exception {
+        return http.call("catalog",token,"GET","merchants/" + merchant + "/products",key,null);
+    }
+
     public ServiceHttp.Reply reserve(UUID key, Object basket) throws Exception {
         return http.call("catalog", token, "PUT", "reservations/" + key, key, basket);
     }

@@ -74,7 +74,7 @@ class Saga implements EventHandler {
                 if (unknown instanceof InterruptedException) Thread.currentThread().interrupt();
                 log.warn("Resuming {} after {}",key,unknown.getClass().getSimpleName());
             }
-            int seconds="REVIEW".equals(work.get("state")) ? 30 : Resilience.delay((int)work.get("attempts"));
+            int seconds="REVIEW".equals(work.get("state")) ? 30 : Boolean.TRUE.equals(work.get("hosted")) ? 5 : Resilience.delay((int)work.get("attempts"));
             db.update("""
                     update checkouts set claim=null,due=now()+? * interval '1 second'
                     where request_key=? and claim=?
@@ -84,17 +84,19 @@ class Saga implements EventHandler {
 
     private boolean persist(Map<String,Object> work,UUID key,UUID claim,String from,String next,boolean done) {
         if (db.update("""
-                update checkouts set state=?,amount=?,currency=?,updated_at=now(),
+                update checkouts set state=?,amount=?,currency=?,snapshot=?,updated_at=now(),
                     due=case when ? then null else now()+interval '25 seconds' end,
                     claim=case when ? then null else claim end
                 where request_key=? and state=? and claim=?
-                """,next,work.get("amount"),work.get("currency"),done,done,key,from,claim)==0) return false;
+                """,next,work.get("amount"),work.get("currency"),work.get("snapshot"),done,done,key,from,claim)==0) return false;
         if (done) {
             var data=new LinkedHashMap<String,Object>();
             data.put("orderId",work.get("original_order")==null ? work.get("id") : work.get("original_order"));
             data.put("merchantId",work.get("merchant_id"));
             data.put("amount",work.get("amount"));
             data.put("currency",work.get("currency"));
+            if ("CONFIRMED".equals(next) && work.get("snapshot") instanceof String snapshot)
+                data.put("items",json.readTree(snapshot));
             switch (next) {
                 case "CONFIRMED" -> events.send("order.confirmed.v1",key,data,"shipping","erp","notifications");
                 case "REFUNDED" -> events.send("refund.succeeded.v1",key,data,"erp","notifications");
@@ -114,6 +116,7 @@ class Saga implements EventHandler {
                 var hold=inventory.reserve(key,json.readTree((String)work.get("basket")));
                 if (hold.code()==409) yield "CANCELLED";
                 if (hold.code()!=200) yield state;
+                work.put("snapshot",hold.body().path("snapshot").asString(null));
                 work.put("amount",hold.body().path("total").decimalValue());
                 yield switch(hold.body().path("state").asString()) {
                     case "HELD","LOCKED" -> "RESERVED";
@@ -157,7 +160,10 @@ class Saga implements EventHandler {
             reply=payments.lookup(merchant,key);
         }
         if (reply.code()!=200) return current;
-        return outcome(reply.body().path("state").asString(),refund,current);
+        String result=reply.body().path("state").asString();
+        if ("UNKNOWN".equals(result) && "stripe".equals(reply.body().path("provider").asString("")))
+            work.put("hosted",true);
+        return outcome(result,refund,current);
     }
 
     static String outcome(String result,boolean refund,String current) {

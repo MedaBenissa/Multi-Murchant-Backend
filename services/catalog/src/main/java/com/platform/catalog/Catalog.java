@@ -19,7 +19,7 @@ class Catalog {
         }
     }
 
-    @GetMapping("/api/v1/merchants/{merchant}/products")
+    @GetMapping({"/api/v1/merchants/{merchant}/products","/internal/v1/merchants/{merchant}/products"})
     List<Map<String,Object>> list(@PathVariable long merchant) {
         return db.queryForList("select * from products where merchant_id=? order by id limit 100",merchant);
     }
